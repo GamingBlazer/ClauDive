@@ -389,6 +389,7 @@ struct Press {
     dragged: bool,
 }
 
+const FADE_MS: f32 = 200.0;
 const ASIDE: Duration = Duration::from_millis(2500);
 
 const BODY: Font = Font(13.5, false);
@@ -408,6 +409,8 @@ pub(crate) struct Panel {
     scale: f32,
     dirty: bool,
     drawn: Option<Drawn>,
+    /// on its way back to its usual place
+    returning: bool,
 }
 
 impl Panel {
@@ -425,6 +428,7 @@ impl Panel {
             scale: 1.0,
             dirty: true,
             drawn: None,
+            returning: false,
         })
     }
 
@@ -476,7 +480,9 @@ impl Panel {
         }
         if near(r, x, y, margin) {
             let to = aside(self.work(), (r.width, r.height), (r.left, r.top), self.scale);
+            // away at once (the click must reach the app), then softly back into view there
             self.surface.move_to(to.0, to.1);
+            self.surface.fade_in(FADE_MS);
             self.aside_until = Some(Instant::now() + ASIDE);
         }
     }
@@ -484,6 +490,7 @@ impl Panel {
     pub(crate) fn expire(&mut self) {
         if self.aside_until.is_some_and(|t| Instant::now() >= t) {
             self.aside_until = None;
+            self.returning = true;
             self.dirty = true;
         }
     }
@@ -578,7 +585,7 @@ impl Panel {
         let banner = task.banner.filter(|_| task.mode == Mode::Ending);
         let working = task.mode == Mode::Working && task.placed;
         if voice.is_none() && banner.is_none() && !working {
-            self.surface.hide();
+            self.surface.fade_to(0.0, FADE_MS);
             self.layout = None;
             self.press = None;
             self.aside_until = None;
@@ -611,6 +618,11 @@ impl Panel {
         self.scale = scale;
         let pressed = self.press.as_ref().map(|p| p.hit);
         let expanded = self.expanded;
+        if !self.surface.visible() || std::mem::take(&mut self.returning) {
+            self.surface.fade_in(FADE_MS);
+        } else {
+            self.surface.fade_to(1.0, FADE_MS);
+        }
         let drawn = self.surface.draw(gfx, origin, l.w, l.h, scale, 1.0, |p| {
             let error = voice.as_ref().is_some_and(|s| !s.error.is_empty());
             p.fill_round(0.0, 0.0, l.w, l.h, l.radius, color("#17181b", 0.97));

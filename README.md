@@ -14,7 +14,7 @@
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 [![GitHub stars](https://img.shields.io/github/stars/GamingBlazer/computer-use-rust?style=social)](https://github.com/GamingBlazer/computer-use-rust/stargazers)
 
-> 🚧 **Pre-release (v0.4.0).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
+> 🚧 **Pre-release (v0.4.1).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
 > called `desktop-control.exe`; it becomes `computer-use.exe` at release.
 
 <picture>
@@ -106,7 +106,7 @@ what it is doing, and you can talk to it while it works.
 <img src="docs/live-panel.png" alt="The live assistant's panel: what it heard, what it says, its state, and buttons for microphone, speaker, pause and stop" width="720">
 
 - 🗣️ **Say more at any time.** Add something, correct it, ask a question or change your mind: hold the talk key and speak, or send a line with `desktop-control.exe live say "…"` from another terminal (if you allow that in `config.json`). It reaches the *same* task, and your terminal session gets one result that covers everything.
-- 🖱️ **Your mouse stays yours.** Buttons and fields that support it are pressed through UI Automation, and a separate coloured pointer shows where the AI works. Where only a real click works, it says so.
+- 🖱️ **Your mouse stays yours.** Buttons and fields that support it are pressed through UI Automation, and a separate [AI pointer](#%EF%B8%8F-stay-informed) shows where the AI works and on what. Where only a real click works, it says so.
 - ⏹️ **Stop is local.** Esc, Ctrl+Alt+Esc or the Stop button work without the AI or the network, and everything asked before the stop is void.
 - 🔊 **Speech stays on your PC.** It speaks with the voices built into Windows and listens with Windows' offline recogniser (English), only while you hold the talk key or have switched the microphone on. Nothing speaks or listens until you allow it.
 - 🔐 **One AI at a time.** Several Claude Code terminals share one engine; only one can use the desktop at any moment.
@@ -156,8 +156,15 @@ It needs Claude Code and Node 18+. **How to switch it on, settings, privacy and 
 - **Live progress** reported to your AI client for long batches, and **real cancellation**: stop a long wait from your client and it stops promptly.
 
 ### 👁️ Stay informed
+
+<picture>
+  <source srcset="docs/ai-cursor.webp" type="image/webp">
+  <img src="docs/ai-cursor.png" alt="The AI pointer flies from element to element; its badge changes for a tab, a text field, a dropdown, scrolling, a check box, a slider, a link, dragging, reading, a keyboard shortcut and a button, and turns green with a tick when the result is confirmed" width="760">
+</picture>
+
 - **On-screen indicator**: a compact panel at the edge of the screen ("clicking", "typing", "thinking…") with a **Stop button**. No glowing frame around your screen any more. It never takes focus and **never appears in screenshots**.
-- **A separate AI pointer** with a click ripple shows where the AI is working.
+- **An AI pointer of its own** glides from element to element with a soft start and landing. **Its badge changes with what it works on**: button, link, text field, check box, list or menu item, dropdown, slider, scrolling, dragging, resizing, keyboard shortcut or reading.
+- **Honest colours**: paler when an action was sent, green with a tick only when the result was confirmed, red with a cross when it failed. The animation never holds the work up.
 - **Done = obvious**: ✓ banner, chime, and **automatic return to your editor** (VS Code, a terminal, …), even if the AI forgets to say it's finished.
 - **Never yanks you around**: if you've switched to another app yourself, it flashes your editor in the taskbar instead.
 

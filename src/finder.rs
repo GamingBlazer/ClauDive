@@ -11,7 +11,7 @@ use std::sync::Arc;
 use image::RgbaImage;
 use serde_json::{json, Value};
 
-use crate::overlay::{self, PointerState};
+use crate::overlay::{self, PointerKind, PointerState};
 use crate::ocr::{self, MatchMode, Recognised, TextMatch};
 use crate::tools;
 use crate::{actions, capture, guards, settle, uia, win};
@@ -286,24 +286,25 @@ pub fn click_element(target: &str, button: &str, double: bool) -> Result<String,
     }
     if let Some(e) = l.control.as_ref().filter(|_| button == "left" && !double && actions::semantic_clicks()) {
         overlay::pointer_target(uia::outline(e));
-        overlay::pointer(l.sx, l.sy, PointerState::Preview);
+        let kind = PointerKind::of_control(&l.kind);
+        overlay::pointer(l.sx, l.sy, kind, PointerState::Preview);
         // the same checks as for a real click: what covers the control, whose window it is, the user's stop and takeover
         guards::guard_point(l.sx, l.sy)?;
         guards::recheck(Some((l.sx, l.sy)))?;
         match uia::semantic_click(e, &l.kind) {
             Some(Ok(s)) => {
                 overlay::ripple(l.sx, l.sy);
-                overlay::pointer(l.sx, l.sy, if s.verified { PointerState::Done } else { PointerState::Dispatched });
+                overlay::pointer(l.sx, l.sy, kind, if s.verified { PointerState::Done } else { PointerState::Dispatched });
                 return Ok(format!("{} {:?} through UI Automation (the mouse was not moved)", s.what, l.name));
             }
             Some(Err(why)) => {
-                overlay::pointer(l.sx, l.sy, PointerState::Failed);
+                overlay::pointer(l.sx, l.sy, kind, PointerState::Failed);
                 return Err(format!("{:?}: {why}", l.name));
             }
             None => {}
         }
     }
-    actions::click_screen(l.sx, l.sy, button, if double { 2 } else { 1 })?;
+    actions::click_screen(l.sx, l.sy, button, if double { 2 } else { 1 }, PointerKind::of_control(&l.kind))?;
     let mut msg = format!("clicked {:?} ({})", l.name, format!("found via {}", l.method.label()));
     if l.method == Method::Ocr {
         if let Some(before) = &l.before {

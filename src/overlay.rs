@@ -13,17 +13,18 @@ use crate::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use windows::core::{h, HSTRING, PCWSTR};
+use windows::core::{h, Interface, HSTRING, PCWSTR};
 use windows_numerics::Vector2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory1, ID2D1SolidColorBrush,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Factory1, ID2D1PathGeometry1, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_CAP_STYLE_ROUND,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
@@ -36,7 +37,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER,
     BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
 };
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowDisplayAffinity, LoadCursorW,
@@ -53,7 +54,7 @@ use crate::session;
 use crate::win::{self, Rect};
 
 pub use crate::panel::{UiAction, UiState};
-pub use crate::pointer::{PointerState, PointerStyle};
+pub use crate::pointer::{PointerKind, PointerState, PointerStyle};
 
 pub const STOPPED_TEXT: &str = "■  Stopped  ·  nothing more happens until you say so";
 pub const STOP_COLOR: &str = "#e5484d";
@@ -67,7 +68,10 @@ pub enum Msg {
     Style(String, String),
     Ripple(i32, i32),
     End(String, String, u64),
-    Pointer(i32, i32, PointerState),
+    /// where, on what (None: as before), state, and whether the real mouse is going there
+    Pointer((i32, i32), Option<PointerKind>, PointerState, bool),
+    /// news about the stop the pointer is at
+    PointerNews(PointerState),
     PointerTarget(Option<Rect>),
     PointerHide,
     PointerStyle(PointerStyle),
@@ -171,11 +175,52 @@ pub fn cursor_manager(_pid: u32) {
 
 // ---------- AI pointer and voice panel ----------
 
-/// Move / show the AI pointer at a physical screen pixel. Never moves the system cursor.
-pub fn pointer(x: i32, y: i32, state: PointerState) {
-    send(Msg::Pointer(x, y, state));
+/// Counts the pointer's messages, so that a late look at the focused field can see it is out of date.
+static POINTED: AtomicU32 = AtomicU32::new(0);
+
+/// Fly the AI pointer to a physical screen pixel. Never moves the system cursor.
+pub fn pointer(x: i32, y: i32, kind: PointerKind, state: PointerState) {
+    POINTED.fetch_add(1, Ordering::Relaxed);
+    send(Msg::Pointer((x, y), Some(kind), state, false));
 }
-/// Outline the intended target (physical pixels), or remove the outline.
+/// The real mouse is about to move there: the AI pointer stays on it.
+pub fn pointer_ride(x: i32, y: i32, kind: PointerKind) {
+    POINTED.fetch_add(1, Ordering::Relaxed);
+    send(Msg::Pointer((x, y), Some(kind), PointerState::Preview, true));
+}
+/// What became of the action at this point (the kind stays).
+pub fn pointer_result(x: i32, y: i32, ok: bool) {
+    POINTED.fetch_add(1, Ordering::Relaxed);
+    send(Msg::Pointer((x, y), None, if ok { PointerState::Dispatched } else { PointerState::Failed }, false));
+}
+/// Typing goes to the field with the keyboard focus: show the pointer there. The look-up runs beside
+/// the typing and never delays it.
+pub fn pointer_at_focus(kind: PointerKind) {
+    // one look-up at a time: with an app that hangs it can take long
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    if !ready() || LOOKING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mine = POINTED.fetch_add(1, Ordering::Relaxed) + 1;
+    let started = std::thread::Builder::new().name("pointer focus".into()).spawn(move || {
+        let place = std::panic::catch_unwind(crate::uia::focus_place).unwrap_or(None);
+        LOOKING.store(false, Ordering::Release);
+        if let Some((at, field)) = place {
+            if POINTED.load(Ordering::Relaxed) == mine {
+                send(Msg::PointerTarget(field));
+                send(Msg::Pointer(at, Some(kind), PointerState::Preview, false));
+            }
+        }
+    });
+    if started.is_err() {
+        LOOKING.store(false, Ordering::Release);
+    }
+}
+/// What became of the action the pointer is showing.
+pub fn pointer_news(state: PointerState) {
+    send(Msg::PointerNews(state));
+}
+/// The outline (physical pixels) that goes with the next `pointer` call, or none.
 pub fn pointer_target(rect: Option<Rect>) {
     send(Msg::PointerTarget(rect));
 }
@@ -226,6 +271,7 @@ fn rectf(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
 pub(crate) struct Gfx {
     d2d: ID2D1Factory1,
     dwrite: IDWriteFactory,
+    round: ID2D1StrokeStyle,
 }
 
 /// The font sizes in use (DIPs); `true` = semi-bold.
@@ -236,7 +282,9 @@ impl Gfx {
     fn new() -> windows::core::Result<Gfx> {
         let d2d: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        Ok(Gfx { d2d, dwrite })
+        let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() };
+        let round = unsafe { d2d.cast::<ID2D1Factory>()?.CreateStrokeStyle(&round, None)? };
+        Ok(Gfx { d2d, dwrite, round })
     }
 
     fn format(&self, f: Font, center: bool) -> windows::core::Result<IDWriteTextFormat> {
@@ -307,23 +355,58 @@ impl Painter<'_> {
     }
     /// A polyline; `fill` closes and fills it, otherwise it is stroked with `width`.
     pub(crate) fn path(&self, pts: &[(f32, f32)], fill: bool, width: f32, c: D2D1_COLOR_F) {
-        let Some(b) = self.brush(c) else { return };
+        self.draw_path(pts, fill, fill, width, None, c);
+    }
+    /// A line or a closed shape stroked with round ends and corners.
+    pub(crate) fn outline(&self, pts: &[(f32, f32)], closed: bool, width: f32, c: D2D1_COLOR_F) {
+        self.draw_path(pts, false, closed, width, Some(&self.gfx.round), c);
+    }
+    /// A streak that grows from nothing at the first point to `width` and `c` at the last one.
+    pub(crate) fn streak(&self, pts: &[(f32, f32)], width: f32, c: D2D1_COLOR_F) {
+        let (Some(&tail), Some(&head)) = (pts.first(), pts.last()) else { return };
+        if (head.0 - tail.0).hypot(head.1 - tail.1) < 2.0 {
+            return;
+        }
+        let n = pts.len() - 1;
+        let side = |i: usize, s: f32| {
+            let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n)]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let d = dx.hypot(dy).max(0.001);
+            let r = s * width * 0.5 * i as f32 / n as f32;
+            (pts[i].0 - dy / d * r, pts[i].1 + dx / d * r)
+        };
+        let shape: Vec<_> = (0..=n).map(|i| side(i, 1.0)).chain((0..=n).rev().map(|i| side(i, -1.0))).collect();
+        let stop = |position: f32, a: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { a, ..c } };
         unsafe {
-            let Ok(geo) = self.gfx.d2d.CreatePathGeometry() else { return };
-            let Ok(sink) = geo.Open() else { return };
-            let Some(first) = pts.first() else { return };
+            let Ok(stops) = self.rt.CreateGradientStopCollection(&[stop(0.0, 0.0), stop(0.5, c.a * 0.3), stop(1.0, c.a)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let along = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(tail.0, tail.1), endPoint: v2(head.0, head.1) };
+            let Ok(brush) = self.rt.CreateLinearGradientBrush(&along, None, &stops) else { return };
+            if let Some(geo) = self.geometry(&shape, true, true) {
+                self.rt.FillGeometry(&geo, &brush, None);
+            }
+        }
+    }
+    fn geometry(&self, pts: &[(f32, f32)], fill: bool, closed: bool) -> Option<ID2D1PathGeometry1> {
+        unsafe {
+            let geo = self.gfx.d2d.CreatePathGeometry().ok()?;
+            let sink = geo.Open().ok()?;
+            let first = pts.first()?;
             sink.BeginFigure(v2(first.0, first.1), if fill { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
             for p in &pts[1..] {
                 sink.AddLine(v2(p.0, p.1));
             }
-            sink.EndFigure(if fill { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
-            if sink.Close().is_err() {
-                return;
-            }
+            sink.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            sink.Close().ok()?;
+            Some(geo)
+        }
+    }
+    fn draw_path(&self, pts: &[(f32, f32)], fill: bool, closed: bool, width: f32, style: Option<&ID2D1StrokeStyle>, c: D2D1_COLOR_F) {
+        let (Some(b), Some(geo)) = (self.brush(c), self.geometry(pts, fill, closed)) else { return };
+        unsafe {
             if fill {
                 self.rt.FillGeometry(&geo, &b, None);
             } else {
-                self.rt.DrawGeometry(&geo, &b, width, None);
+                self.rt.DrawGeometry(&geo, &b, width, style);
             }
         }
     }
@@ -335,6 +418,40 @@ impl Painter<'_> {
         unsafe { self.rt.DrawText(&wide, &format, &rectf(x, y, w, h), &b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL) }
     }
 }
+
+/// Milliseconds since then, as the animations count them.
+pub(crate) fn millis(since: Instant) -> f32 {
+    since.elapsed().as_secs_f32() * 1000.0 / slow() as f32
+}
+
+/// Debug builds only: DC_TEST_SLOW=4 runs overlay-demo and its animations at a quarter of the speed, so that a slow
+/// screen recorder catches every frame.
+pub(crate) fn slow() -> u32 {
+    #[cfg(debug_assertions)]
+    {
+        static SLOW: OnceLock<u32> = OnceLock::new();
+        return *SLOW.get_or_init(|| std::env::var("DC_TEST_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 10));
+    }
+    #[cfg(not(debug_assertions))]
+    1
+}
+
+/// Progress 0..1 with a soft start and a soft end (no jump in speed or acceleration).
+pub(crate) fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// `smooth` with its fastest moment a little earlier: it sets off softly and takes longer to settle.
+pub(crate) fn travel(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    smooth(t + 0.32 * t * (1.0 - t))
+}
+
+/// A frame of an animation. Shorter than a screen refresh, so that every refresh shows a new position.
+const FRAME: Duration = Duration::from_millis(6);
+/// Frames drawn while something moved, the time they took and the longest gap (ms): for overlay-demo.
+static FRAMES: Mutex<(u32, f32, f32)> = Mutex::new((0, 0.0, 0.0));
 
 // ---------- layered windows ----------
 
@@ -348,6 +465,18 @@ pub(crate) struct Surface {
     rt: Option<ID2D1DCRenderTarget>,
     origin: Cell<(i32, i32)>,
     visible: bool,
+    /// the opacity asked for in `draw`, and the fade on top of it (0 to 1)
+    alpha: f32,
+    level: f32,
+    fade: Option<Fade>,
+}
+
+#[derive(Clone, Copy)]
+struct Fade {
+    from: f32,
+    to: f32,
+    since: Instant,
+    ms: f32,
 }
 
 /// Window class of the click-through pieces (the panel registers its own).
@@ -389,7 +518,7 @@ impl Surface {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
             let dc = CreateCompatibleDC(None);
-            Ok(Surface { hwnd, dc, bitmap: HBITMAP::default(), old: HGDIOBJ::default(), px: (0, 0), rt: None, origin: Cell::new((0, 0)), visible: false })
+            Ok(Surface { hwnd, dc, bitmap: HBITMAP::default(), old: HGDIOBJ::default(), px: (0, 0), rt: None, origin: Cell::new((0, 0)), visible: false, alpha: 1.0, level: 1.0, fade: None })
         }
     }
 
@@ -423,7 +552,9 @@ impl Surface {
         let rt = match &self.rt {
             Some(rt) => rt.clone(),
             None => {
+                // these windows are small and end up in ordinary memory: drawing them there is quicker than on the graphics card
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                     pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
                     ..Default::default()
                 };
@@ -443,7 +574,8 @@ impl Surface {
                 self.rt = None; // device lost: rebuild on the next draw
                 return Err(e);
             }
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
+            self.alpha = alpha;
+            let blend = self.blend();
             UpdateLayeredWindow(
                 self.hwnd,
                 None,
@@ -478,9 +610,61 @@ impl Surface {
         }
     }
 
+    fn blend(&self) -> BLENDFUNCTION {
+        BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: ((self.alpha * self.level).clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 }
+    }
+
+    /// Fade softly to `to` (0: hidden at the end) from whatever it is at now. No time: at once.
+    pub(crate) fn fade_to(&mut self, to: f32, ms: f32) {
+        if self.fade.map(|f| f.to).unwrap_or(self.level) == to {
+            return;
+        }
+        if ms <= 0.0 || !self.visible && to == 0.0 {
+            self.fade = None;
+            self.level = to;
+            if to == 0.0 {
+                self.hide();
+            }
+            return;
+        }
+        self.fade = Some(Fade { from: self.level, to, since: Instant::now(), ms });
+    }
+
+    /// Start (again) from invisible.
+    pub(crate) fn fade_in(&mut self, ms: f32) {
+        self.fade = None;
+        self.level = 0.0;
+        self.fade_to(1.0, ms);
+    }
+
+    pub(crate) fn fading(&self) -> bool {
+        self.fade.is_some()
+    }
+
+    /// One frame of the fade; only the window's opacity changes, nothing is drawn again.
+    pub(crate) fn step(&mut self) {
+        let Some(f) = self.fade else { return };
+        let t = millis(f.since) / f.ms;
+        self.level = f.from + (f.to - f.from) * smooth(t);
+        if t >= 1.0 {
+            self.fade = None;
+            if f.to == 0.0 {
+                self.hide();
+                return;
+            }
+        }
+        if self.visible {
+            let blend = self.blend();
+            unsafe {
+                let _ = UpdateLayeredWindow(self.hwnd, None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA);
+            }
+        }
+    }
+
     /// Unmap the window, not merely make it transparent: an idle overlay, even a capture-excluded
     /// one, can make older GDI screenshot tools (Lightshot, BitBlt) capture black.
     pub(crate) fn hide(&mut self) {
+        self.fade = None;
         if self.visible {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -584,6 +768,8 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE); // create the queue before others post to it
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
+        // a few light frames that must come evenly, also while the work next to it is busy
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
     let gfx = Gfx::new().map_err(|e| { eprintln!("overlay: Gfx::new failed: {e}"); e })?;
     let mut accent = accent();
@@ -600,7 +786,9 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
     let mut until = Instant::now();
     let mut last_poll = Instant::now();
     let mut stopped = false;
+    let mut last_frame: Option<Instant> = None;
     loop {
+        let began = Instant::now();
         unsafe {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&msg);
@@ -648,11 +836,12 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
                     screen.pointers.hide();
                     screen.panel.raise();
                 }
-                Msg::Pointer(x, y, state) => {
-                    screen.panel.dodge(x, y);
-                    screen.pointers.point(&gfx, x, y, state);
+                Msg::Pointer(at, kind, state, ride) => {
+                    screen.panel.dodge(at.0, at.1);
+                    screen.pointers.point(&gfx, at, kind, state, ride);
                 }
-                Msg::PointerTarget(r) => screen.pointers.target(&gfx, r),
+                Msg::PointerNews(state) => screen.pointers.state(&gfx, state),
+                Msg::PointerTarget(r) => screen.pointers.target(r),
                 Msg::PointerHide => screen.pointers.hide(),
                 Msg::PointerStyle(s) => screen.pointers.set_style(&gfx, s),
                 Msg::Expand(on) => screen.panel.set_expanded(on),
@@ -719,9 +908,22 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
         }
         screen.panel.render(&gfx, &Task { mode, placed, status: &status_text, title: &title_text, banner: end_pill.as_ref(), stopped, accent: &accent });
         screen.pointers.tick(&gfx);
-        let wait = if screen.pointers.animating() { 10 } else { 100 };
-        unsafe {
-            MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        screen.panel.surface.step();
+        if screen.pointers.animating() || screen.panel.surface.fading() {
+            if DEMO.load(Ordering::Relaxed) {
+                if let Some(t) = last_frame.replace(Instant::now()) {
+                    let ms = t.elapsed().as_secs_f32() * 1000.0;
+                    let mut f = FRAMES.lock().unwrap();
+                    *f = (f.0 + 1, f.1 + ms, f.2.max(ms));
+                }
+            }
+            // a precise sleep: the message wait below is only good to about 16 ms
+            std::thread::sleep(FRAME.saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
+        } else {
+            last_frame = None;
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
         }
     }
 }
@@ -753,6 +955,9 @@ pub fn demo() {
     let m = mons[win::follow(&mons).min(mons.len() - 1)].rect;
     let (x, y) = (m.left + m.width / 2, m.top + m.height / 2);
 
+    if let Some(tour) = std::env::args().nth(2) {
+        return demo_tour(&tour, m);
+    }
     println!("phase hidden-start");
     wait(3000);
     status("Reading the screen…");
@@ -760,17 +965,17 @@ pub fn demo() {
     place(m);
     step("status", 900);
     pointer_target(Some(Rect { left: x - 90, top: y - 30, width: 180, height: 60 }));
-    pointer(x, y, PointerState::Preview);
+    pointer(x, y, PointerKind::Button, PointerState::Preview);
     step("preview", 700);
-    pointer(x + 40, y + 8, PointerState::Dispatched);
-    ripple(x + 40, y + 8);
+    pointer(x, y, PointerKind::Button, PointerState::Dispatched);
+    ripple(x, y);
     wait(120);
     send(Msg::Report("ripple"));
     step("dispatched", 700);
-    pointer(x + 40, y + 8, PointerState::Done);
+    pointer(x, y, PointerKind::Button, PointerState::Done);
     step("done", 700);
-    set_pointer_style(PointerStyle { label: true, size: 36.0, ..PointerStyle::default() });
-    pointer(x, y, PointerState::Failed);
+    set_pointer_style(PointerStyle { label: true, size: 60.0, ..PointerStyle::default() });
+    pointer(x, y, PointerKind::Button, PointerState::Failed);
     step("failed-label", 900);
     pointer_hide();
     end_for(STOPPED_TEXT, STOP_COLOR, 1200);
@@ -806,4 +1011,39 @@ pub fn demo() {
     let _ = std::io::Write::flush(&mut std::io::stdout());
     wait(4000);
     println!("phase exit");
+}
+
+/// `overlay-demo "kind,left,top,width,height;..."`: fly from one given place (physical pixels) to the
+/// next, with a press and a result at each. Nothing is clicked.
+fn demo_tour(tour: &str, m: Rect) {
+    let wait = |ms| std::thread::sleep(Duration::from_millis(ms) * slow());
+    if std::env::var("DEMO_LABEL").is_ok() {
+        set_pointer_style(PointerStyle { label: true, ..PointerStyle::default() });
+    }
+    status("Showing the pointer…");
+    show();
+    place(m);
+    for stop in tour.split(';') {
+        let f: Vec<&str> = stop.split(',').map(str::trim).collect();
+        let n: Vec<i32> = f.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
+        let (Some(kind), &[left, top, width, height]) = (PointerKind::parse(f[0]), n.as_slice()) else {
+            eprintln!("overlay-demo: not a stop: {stop:?}");
+            continue;
+        };
+        let (x, y) = (left + width / 2, top + height / 2);
+        *FRAMES.lock().unwrap() = (0, 0.0, 0.0);
+        pointer_target(Some(Rect { left, top, width, height }));
+        pointer(x, y, kind, PointerState::Preview);
+        println!("stop {}", f[0]);
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        wait(800);
+        ripple(x, y);
+        pointer(x, y, kind, PointerState::Dispatched);
+        wait(480);
+        pointer(x, y, kind, PointerState::Done);
+        wait(520);
+        let (n, sum, worst) = *FRAMES.lock().unwrap();
+        println!("frames {n} mean {:.1} ms worst {worst:.1} ms", sum / n.max(1) as f32);
+    }
+    wait(600);
 }

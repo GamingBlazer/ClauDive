@@ -69,7 +69,7 @@ pub fn glide(x: i32, y: i32, duration: Option<f64>) {
     let (fx0, fy0, fx, fy) = (x0 as f64, y0 as f64, x as f64, y as f64);
     let d = ((fx - fx0).powi(2) + (fy - fy0).powi(2)).sqrt();
     if d >= 6.0 {
-        let duration = duration.unwrap_or_else(|| (0.12 + d / 3000.0).min(0.45));
+        let duration = duration.unwrap_or_else(|| (0.15 + d / 2800.0).min(0.48));
         // unit vector across the path (to the left of the direction of travel)
         let (nx, ny) = (-(fy - fy0) / d, (fx - fx0) / d);
         let bow = (d * 0.08).min(36.0);
@@ -78,7 +78,7 @@ pub fn glide(x: i32, y: i32, duration: Option<f64>) {
         let t0 = Instant::now();
         loop {
             let u = (t0.elapsed().as_secs_f64() / duration).min(1.0);
-            let e = u * u * (3.0 - 2.0 * u);
+            let e = crate::overlay::travel(u as f32) as f64;
             let (a, b, c, dd) = ((1.0 - e).powi(3), 3.0 * (1.0 - e).powi(2) * e, 3.0 * (1.0 - e) * e * e, e.powi(3));
             let px = (a * fx0 + b * p1.0 + c * p2.0 + dd * fx).round() as i32;
             let py = (a * fy0 + b * p1.1 + c * p2.1 + dd * fy).round() as i32;
@@ -86,7 +86,7 @@ pub fn glide(x: i32, y: i32, duration: Option<f64>) {
             if u >= 1.0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(8));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
     unsafe { let _ = SetCursorPos(x, y); }
@@ -862,6 +862,8 @@ pub fn paste_lines(
         if n > 0 {
             // wait until the line break has shown up: it must not be taken for the effect of the paste below
             let pre = before();
+            // reading the field takes a few milliseconds, in which another window can come to the front
+            check().map_err(Stop::Check)?;
             send(&[key_event(0x0D, 0, 0), key_event(0x0D, 0, KEYEVENTF_KEYUP.0)]);
             prog.chars += 1;
             if pre.is_some() {

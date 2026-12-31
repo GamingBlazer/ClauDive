@@ -71,7 +71,7 @@ After a task the panel stays `followUpSeconds` for another sentence, then disapp
 | `narration.verbosity`, `voice`, `rate`, `volume` | `normal`, system voice, 1, 100 | `quiet` speaks only results and questions |
 | `profile` | `auto` | `lite`: no pointer animation, shorter warm time. Chosen by itself below 9 GB of memory or with up to 4 cores |
 | `followUpSeconds`, `answerSeconds`, `keepWarmMinutes`, `idleSeconds` | 20, 45, 10, 600 | |
-| `pointer.mode`, `color`, `size`, `opacity`, `label`, `highlight` | animated, …, 28, 0.95 | Look of the AI pointer |
+| `pointer.mode`, `color`, `size`, `opacity`, `label`, `highlight` | animated, …, 44, 1 | Look of the AI pointer |
 
 Not adjustable yet: microphone and speaker device (Windows' defaults are used), sound thresholds, panel position, wake word,
 speaker verification.
@@ -85,6 +85,13 @@ speaker verification.
 - The live session uses your Claude plan. It refuses to run on an API key, and stops when the plan is used up.
 
 ## The pointer
+
+The AI pointer is an arrowhead that flies from element to element (at most half a second, with a soft start and landing, and the work never waits for
+it). A small badge at its heel shows what it is used on: button, link, text field, check box, menu or list item, dropdown,
+slider, scrolling (with its direction), dragging, resizing, a keyboard shortcut, or reading. It turns paler once an action was
+sent, green with a tick only when the result was confirmed, and red with a cross when it failed. For clicks by coordinates the
+badge follows the shape Windows gives the mouse cursor there (hand, text beam, resize arrow). `overlay-demo` shows it without
+clicking anything.
 
 The coloured pointer shows where the assistant works. Buttons and fields that support it are operated through UI Automation, and
 your own mouse pointer stays where it is. Where that is impossible (canvas, drawing, many games) the real mouse has to

@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORIN
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE};
 
 use crate::{guards, input, overlay, win};
-use crate::overlay::PointerState;
+use crate::overlay::{PointerKind, PointerState};
 
 fn on(monitor: Option<usize>) -> String {
     monitor.map(|m| format!(" on monitor {}", m + 1)).unwrap_or_default()
@@ -41,14 +41,14 @@ pub fn semantic_clicks() -> bool {
 }
 
 /// A press with the real mouse, with the AI pointer showing what is meant and what became of it.
-fn press(sx: i32, sy: i32, button: &str, clicks: u32) -> Result<(), String> {
+fn press(sx: i32, sy: i32, button: &str, clicks: u32, kind: PointerKind) -> Result<(), String> {
     overlay::pointer_target(None);
-    overlay::pointer(sx, sy, PointerState::Preview);
+    overlay::pointer_ride(sx, sy, kind);
     input::glide(sx, sy, None);
     overlay::ripple(sx, sy);
     // the last look is right before each button press, after the glide
     let r = input::click_at(sx, sy, button, clicks, &|| guards::recheck(Some((sx, sy))));
-    overlay::pointer(sx, sy, if r.is_ok() { PointerState::Dispatched } else { PointerState::Failed });
+    overlay::pointer_result(sx, sy, r.is_ok());
     r
 }
 
@@ -62,18 +62,18 @@ pub fn click(x: f64, y: f64, button: &str, clicks: u32, monitor: Option<usize>) 
         guards::assert_over_view(sx, sy, x, y)?;
     }
     guards::guard_point(sx, sy)?;
-    press(sx, sy, button, clicks)?;
+    press(sx, sy, button, clicks, PointerKind::Auto)?;
     let prefix = match clicks { 2 => "double-", 3 => "triple-", _ => "" };
     Ok(format!("{prefix}{}-clicked ({x}, {y}){}", input::button_flags(button).map(|_| button.to_string())?, on(monitor)))
 }
 
 /// Click at a screen point (physical pixels) through the normal guards: the user's stop and
 /// takeover checks, the window in front, forbidden apps, and the window under the point.
-pub fn click_screen(sx: i32, sy: i32, button: &str, clicks: u32) -> Result<(), String> {
+pub fn click_screen(sx: i32, sy: i32, button: &str, clicks: u32, kind: PointerKind) -> Result<(), String> {
     guards::keep_work_window()?;
     guards::guard_point(sx, sy)?;
     overlay::sync_monitor();
-    press(sx, sy, button, clicks)
+    press(sx, sy, button, clicks, kind)
 }
 
 pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_monitor: Option<usize>, button: &str) -> Result<String, String> {
@@ -89,13 +89,19 @@ pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_mon
     }
     guards::guard_point(sx, sy)?;
     guards::guard_point(ex, ey)?;
+    overlay::pointer_target(None);
+    overlay::pointer_ride(sx, sy, PointerKind::Drag);
     input::glide(sx, sy, None);
+    if let Err(e) = guards::recheck(Some((sx, sy))) {
+        overlay::pointer_result(sx, sy, false);
+        return Err(e);
+    }
+    overlay::pointer(sx, sy, PointerKind::Drag, PointerState::Preview);
     overlay::ripple(sx, sy);
-    overlay::pointer(sx, sy, PointerState::Preview);
-    guards::recheck(Some((sx, sy)))?;
     // the button is released whatever happens next (an error, a caught panic): see ButtonHold
     let hold = input::ButtonHold::press(button)?;
     std::thread::sleep(Duration::from_millis(100)); // let the app notice the press before the move starts
+    overlay::pointer_ride(ex, ey, PointerKind::Drag);
     let d = (((ex - sx) as f64).powi(2) + ((ey - sy) as f64).powi(2)).sqrt();
     input::glide(ex, ey, Some((0.12 + d / 1500.0).clamp(0.5, 1.2)));
     std::thread::sleep(Duration::from_millis(100));
@@ -103,11 +109,22 @@ pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_mon
         // do not drop onto what is there now: go back to where the drag began and let go there
         input::glide(sx, sy, Some(0.2));
         hold.release();
+        overlay::pointer_result(sx, sy, false);
         return Err(format!("{e}; the drag was undone (released back at its start)"));
     }
     hold.release();
-    overlay::pointer(ex, ey, PointerState::Dispatched);
+    overlay::pointer_result(ex, ey, true);
     Ok(format!("dragged ({x}, {y}){} to ({to_x}, {to_y}){}", on(monitor), on(to_monitor.or(monitor))))
+}
+
+/// The wheel's direction as the pointer shows it: a positive amount scrolls up or right.
+fn scroll_kind(amount: i32, horizontal: i32) -> PointerKind {
+    PointerKind::Scroll(match (amount, horizontal) {
+        (a, _) if a > 0 => 0,
+        (a, _) if a < 0 => 2,
+        (_, h) if h > 0 => 1,
+        _ => 3,
+    })
 }
 
 pub fn scroll(x: f64, y: f64, amount: i32, horizontal: i32, monitor: Option<usize>) -> Result<String, String> {
@@ -120,9 +137,15 @@ pub fn scroll(x: f64, y: f64, amount: i32, horizontal: i32, monitor: Option<usiz
         guards::assert_over_view(sx, sy, x, y)?;
     }
     guards::guard_point(sx, sy)?;
+    overlay::pointer_target(None);
+    overlay::pointer_ride(sx, sy, scroll_kind(amount, horizontal));
     input::glide(sx, sy, None);
-    guards::recheck(Some((sx, sy)))?;
+    if let Err(e) = guards::recheck(Some((sx, sy))) {
+        overlay::pointer_result(sx, sy, false);
+        return Err(e);
+    }
     input::scroll(amount, horizontal);
+    overlay::pointer_result(sx, sy, true);
     let what: Vec<String> = [(amount, "vertically"), (horizontal, "horizontally")].iter().filter(|(a, _)| *a != 0).map(|(a, w)| format!("{a} {w}")).collect();
     Ok(format!("scrolled {} at ({x}, {y}){}", if what.is_empty() { "0".into() } else { what.join(" and ") }, on(monitor)))
 }
@@ -137,7 +160,9 @@ pub fn type_text(text: &str) -> Result<String, String> {
     guards::check_failsafe()?;
     guards::keep_work_window()?;
     input::KEYBOARD_ACTIVITY.store(true, std::sync::atomic::Ordering::Relaxed);
+    overlay::pointer_at_focus(PointerKind::Text);
     let r = type_text_inner(text);
+    overlay::pointer_news(if r.is_ok() { PointerState::Dispatched } else { PointerState::Failed });
     input::wake_pointer();
     r
 }
@@ -225,6 +250,7 @@ fn type_text_inner(text: &str) -> Result<String, String> {
 pub fn keys(keys: &[String]) -> Result<String, String> {
     guards::keep_work_window()?;
     guards::refuse_close_on_host(keys, win::foreground())?;
+    overlay::pointer_at_focus(PointerKind::Keys);
     // the last look comes inside press, after the wait for a busy target and right before the key goes down
     let r = input::press_checked(keys, &|| guards::recheck(None));
     input::wake_pointer();

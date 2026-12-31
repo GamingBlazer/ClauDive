@@ -122,6 +122,21 @@ pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+/// The text caret of the window in front on the screen (just below it), for apps that use the Windows caret.
+pub fn caret() -> Option<(i32, i32)> {
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
+    let mut g = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe {
+        GetGUIThreadInfo(GetWindowThreadProcessId(foreground(), None), &mut g).ok()?;
+        if g.hwndCaret.0.is_null() || g.rcCaret.bottom <= g.rcCaret.top {
+            return None;
+        }
+        let mut p = POINT { x: g.rcCaret.right, y: g.rcCaret.bottom };
+        ClientToScreen(g.hwndCaret, &mut p).as_bool().then_some((p.x, p.y))
+    }
+}
+
 pub fn pid_of(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };

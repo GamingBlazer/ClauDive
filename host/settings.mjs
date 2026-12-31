@@ -19,7 +19,7 @@ export const DEFAULTS = {
   pushToTalk: 'RightCtrl',
   profile: 'auto', // auto | lite | balanced: how much of the PC the assistant may take
   handsFree: false, // experimental: listen during the whole task without the key (echo cancellation is not proven yet)
-  pointer: { mode: 'animated', color: '', size: 28, opacity: 0.95, label: true, highlight: true },
+  pointer: { mode: 'animated', color: '', size: 44, opacity: 1, label: true, highlight: true },
 };
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);

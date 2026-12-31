@@ -2,7 +2,7 @@
 //! set_value / read_text, secondary actions, name search and focus text polling. Properties are
 //! fetched with a cache request so each element costs one cross-process call.
 
-use crate::overlay::PointerState;
+use crate::overlay::{PointerKind, PointerState};
 use crate::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -807,9 +807,21 @@ fn guard_element(e: &Elem) -> Result<(), String> {
 }
 
 /// The AI pointer at a control that was used without the mouse.
-fn show(e: &Elem, state: PointerState) {
+fn show(e: &Elem, kind: PointerKind, state: PointerState) {
     crate::overlay::pointer_target(outline(&e.control));
-    crate::overlay::pointer(e.cx, e.cy, state);
+    crate::overlay::pointer(e.cx, e.cy, kind, state);
+}
+
+/// Where the typing goes: the text caret when Windows knows it, otherwise a point in the focused field, and the field's
+/// outline when it is a single control and not half the window. None: not known, or a window that is not to be looked at.
+pub fn focus_place() -> Option<((i32, i32), Option<win::Rect>)> {
+    let f = focused()?;
+    let r = outline(&f)?;
+    let field = (r.height <= 160).then_some(r);
+    let inside = |(x, y): (i32, i32)| x >= r.left - 2 && y >= r.top - 2 && x <= r.left + r.width + 2 && y <= r.top + r.height + 2;
+    let caret = win::caret().filter(|&p| inside(p));
+    let at = caret.unwrap_or_else(|| (r.left + (r.width / 2).min(140), r.top + if r.height <= 160 { r.height / 2 } else { 40 }));
+    Some((at, field))
 }
 
 pub fn set_value(target: &str, value: &str) -> Result<String, String> {
@@ -823,7 +835,7 @@ pub fn set_value(target: &str, value: &str) -> Result<String, String> {
         if !read_only {
             unsafe { p.SetValue(&BSTR::from(value)) }.map_err(|e| format!("SetValue: {e}"))?;
             let now = unsafe { s(p.CurrentValue()) };
-            show(&e, if now == value { PointerState::Done } else { PointerState::Dispatched });
+            show(&e, PointerKind::of_control(&e.ctype), if now == value { PointerState::Done } else { PointerState::Dispatched });
             return Ok(format!("set {:?}; it now reads {:?}", e.name, now.chars().take(200).collect::<String>()));
         }
     }
@@ -857,7 +869,11 @@ pub fn wait_focused_text_change_from(before: &str, timeout: f64) -> bool {
 
 pub fn read_text(target: Option<&str>, max_chars: usize) -> Result<(String, serde_json::Value), String> {
     let e = match target {
-        Some(t) => resolve(t, false)?.control,
+        Some(t) => {
+            let e = resolve(t, false)?;
+            show(&e, PointerKind::Look, PointerState::Preview);
+            e.control
+        }
         None => focused().ok_or("nothing has keyboard focus")?,
     };
     let max = max_chars as i32;
@@ -920,7 +936,7 @@ pub fn element_action(target: &str, action: &str) -> Result<String, String> {
                 let p = pattern::<IUIAutomationTogglePattern>(&e.control, UIA_TogglePatternId).ok_or_else(|| unsupported("toggle"))?;
                 p.Toggle().map_err(|e| e.to_string())?;
                 let on = p.CurrentToggleState().map(|st| st == ToggleState_On).unwrap_or(false);
-                show(&e, PointerState::Dispatched);
+                show(&e, PointerKind::Check, PointerState::Dispatched);
                 return Ok(format!("toggled {label:?}; it is now {}", if on { "on" } else { "off" }));
             }
             "select" => pattern::<IUIAutomationSelectionItemPattern>(&e.control, UIA_SelectionItemPatternId).ok_or_else(|| unsupported("select"))?.Select().map_err(|e| e.to_string())?,
@@ -929,7 +945,16 @@ pub fn element_action(target: &str, action: &str) -> Result<String, String> {
             _ => pattern::<IUIAutomationScrollItemPattern>(&e.control, UIA_ScrollItemPatternId).ok_or_else(|| unsupported("scroll_into_view"))?.ScrollIntoView().map_err(|e| e.to_string())?,
         }
     }
-    show(&e, PointerState::Dispatched);
+    let kind = match act.as_str() {
+        "scroll_up" => PointerKind::Scroll(0),
+        "scroll_right" => PointerKind::Scroll(1),
+        "scroll_down" => PointerKind::Scroll(2),
+        "scroll_left" => PointerKind::Scroll(3),
+        "expand" | "collapse" => PointerKind::Dropdown,
+        "scroll_into_view" => PointerKind::Look,
+        _ => PointerKind::of_control(&e.ctype),
+    };
+    show(&e, kind, PointerState::Dispatched);
     Ok(format!("{}: {label:?}", act.replace('_', " ")))
 }
 
