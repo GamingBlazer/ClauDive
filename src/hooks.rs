@@ -445,6 +445,7 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         if m.flags & LLMHF_INJECTED == 0 {
             USER_AT_US.store(now_us(), Ordering::Relaxed);
             USER_MOUSE_AT_US.store(now_us(), Ordering::Relaxed);
+            crate::overlay::user_moved();
             // a click is a go-ahead; mere movement and the wheel are not
             let press = matches!(wparam.0 as u32, 0x0201 | 0x0204 | 0x0207 | 0x020B); // WM_L/R/M/XBUTTONDOWN
             physical_input(press, 0, Some((m.pt.x, m.pt.y)));

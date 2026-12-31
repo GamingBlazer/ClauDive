@@ -73,6 +73,10 @@ fn main() {
             }
             std::process::exit(ear::run());
         }
+        Some("--arrow-guard") => {
+            overlay::arrow_guard(args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0));
+            std::process::exit(0);
+        }
         Some("--adapter") => std::process::exit(adapter::run("mcp")),
         Some("--bridge") => match args.get(2).map(String::as_str) {
             Some(role @ ("host" | "executor")) => std::process::exit(adapter::run(role)),

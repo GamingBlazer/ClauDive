@@ -249,8 +249,10 @@ then delete the exe and, if you added one, the `turn-ended` Stop hook from your 
 
 - Everything runs locally; screenshots go only to the connected AI client, like any tool result.
 - The indicator windows (panel, pointer, ripple) never take the focus, let clicks through outside the panel's buttons, and are excluded from screen
-  capture, so they never appear in screenshots or screen shares. The real Windows cursor is never
-  hidden or replaced: older builds swapped the system cursors for a blank one during a task, which left
+  capture, so they never appear in screenshots or screen shares. The Windows cursor is never
+  replaced. While the AI pointer sits on the real mouse, Windows is asked not to draw the arrow under it (one pointer, not two). A
+  tiny helper (`--arrow-guard`) waits beside the server and shows the arrow again should the server be killed meanwhile; every start does so, too.
+  `"pointer": {"mergeWithMouse": false}` in `config.json` switches this off. Older builds swapped the system cursors for a blank one during a task, which left
   them invisible if the server was killed; the server now reloads the cursor scheme once at start-up and
   `--cursor-manager` is only a harmless no-op. When stopping the server, stop the exact process by id, not
   every `desktop-control.exe` by image name.

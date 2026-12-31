@@ -1,9 +1,10 @@
 //! On-screen indicator: one compact panel (panel.rs), the AI pointer, its target highlight and a
 //! click ripple (pointer.rs). Every piece is a small per-pixel-alpha layered window, drawn with
 //! Direct2D + DirectWrite and shown only while it has something to say; there is no full-screen
-//! layer. Fully transparent pixels do not take clicks. The system cursors are never touched and the
-//! real Windows cursor stays visible (input::wake_pointer brings it back when Windows hides it while
-//! typing). This thread sleeps in MsgWaitForMultipleObjects; it only draws when something changed.
+//! layer. Fully transparent pixels do not take clicks. The system cursors are never replaced. While the
+//! AI pointer sits on the real mouse, Windows is asked not to draw the arrow under it (RealMouse), so
+//! there is one pointer, not two; anywhere else the arrow stays visible (input::wake_pointer brings
+//! it back when Windows hides it while typing). This thread sleeps in MsgWaitForMultipleObjects; it only draws when something changed.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -39,6 +40,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Magnification::{MagInitialize, MagShowSystemCursor, MagUninitialize};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowDisplayAffinity, LoadCursorW,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostThreadMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowPos,
@@ -158,10 +160,90 @@ pub fn start() {
         .expect("overlay thread");
 }
 
+/// The mouse arrow is not being drawn, because the AI pointer is on it.
+static MERGED: AtomicBool = AtomicBool::new(false);
+
+/// The user moved or clicked the mouse themselves: their arrow comes back at once.
+pub fn user_moved() {
+    if MERGED.load(Ordering::Relaxed) {
+        wake();
+    }
+}
+
+/// Whether Windows draws the mouse arrow. Only used on the overlay thread. If this process is killed meanwhile,
+/// the guard (`--arrow-guard`) shows the arrow again; the start of the next server does so, too.
+struct RealMouse {
+    usable: Option<bool>,
+    said: Instant,
+}
+
+impl RealMouse {
+    fn draw(&mut self, on: bool) {
+        // while it is not drawn, say so again now and then: a security prompt or a magnifier can bring it back
+        let again = !on && self.said.elapsed() >= Duration::from_secs(1);
+        if on != MERGED.load(Ordering::Relaxed) && !again {
+            return; // it is as it should be
+        }
+        if !*self.usable.get_or_insert_with(|| {
+            let wanted = crate::config().pointer("/pointer/mergeWithMouse").and_then(|v| v.as_bool()).unwrap_or(true);
+            wanted && start_arrow_guard() && unsafe { MagInitialize().as_bool() }
+        }) {
+            return;
+        }
+        self.said = Instant::now();
+        if unsafe { MagShowSystemCursor(on).as_bool() } {
+            if MERGED.swap(!on, Ordering::Relaxed) == on && std::env::var_os("DC_TRACE").is_some() {
+                eprintln!("arrow {}", if on { "on" } else { "off" });
+            }
+        }
+    }
+}
+
+/// Without the guard the arrow is never switched off.
+fn start_arrow_guard() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    crate::adapter::spawn_detached(std::process::Command::new(exe).arg("--arrow-guard").arg(std::process::id().to_string())).is_ok()
+}
+
+/// `desktop-control --arrow-guard <pid>`: waits until that server is gone, however it went, and shows the mouse arrow.
+pub fn arrow_guard(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, INFINITE);
+            let _ = CloseHandle(h);
+        }
+    }
+    show_arrow();
+}
+
+fn show_arrow() {
+    unsafe {
+        if MagInitialize().as_bool() {
+            let _ = MagShowSystemCursor(true);
+            let _ = MagUninitialize();
+        }
+    }
+}
+
+impl Drop for RealMouse {
+    fn drop(&mut self) {
+        self.draw(true);
+        if self.usable == Some(true) {
+            unsafe {
+                let _ = MagUninitialize();
+            }
+        }
+    }
+}
+
 /// Reload the user's cursor scheme from the registry (SPI_SETCURSORS). This server never changes
 /// the system cursors any more; the call is run once at start-up to repair a system that an older
-/// build (which swapped them for a blank cursor) left with invisible cursors.
+/// build (which swapped them for a blank cursor) left with invisible cursors. Shows the mouse arrow, too, should a
+/// killed server have left it switched off.
 pub fn restore_cursors() {
+    show_arrow();
     unsafe {
         let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
     }
@@ -787,6 +869,7 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
     let mut last_poll = Instant::now();
     let mut stopped = false;
     let mut last_frame: Option<Instant> = None;
+    let mut mouse = RealMouse { usable: None, said: Instant::now() };
     loop {
         let began = Instant::now();
         unsafe {
@@ -908,6 +991,7 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
         }
         screen.panel.render(&gfx, &Task { mode, placed, status: &status_text, title: &title_text, banner: end_pill.as_ref(), stopped, accent: &accent });
         screen.pointers.tick(&gfx);
+        mouse.draw(!screen.pointers.on_the_mouse());
         screen.panel.surface.step();
         if screen.pointers.animating() || screen.panel.surface.fading() {
             if DEMO.load(Ordering::Relaxed) {

@@ -95,7 +95,8 @@ clicking anything.
 
 The coloured pointer shows where the assistant works. Buttons and fields that support it are operated through UI Automation, and
 your own mouse pointer stays where it is. Where that is impossible (canvas, drawing, many games) the real mouse has to
-move, and the pointer shows that. Touching the mouse or keyboard yourself stops the work, as before.
+move. The two then act as one: only the AI pointer is drawn while it takes the mouse along or rests on it, and your arrow is back as soon as
+the AI pointer leaves, the task ends, or you move the mouse. Touching the mouse or keyboard yourself stops the work, as before.
 
 ## Licences
 

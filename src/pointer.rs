@@ -184,6 +184,13 @@ fn lerp(a: (i32, i32), b: (i32, i32), t: f32) -> (i32, i32) {
     (f(a.0, b.0), f(a.1, b.1))
 }
 
+/// Whether an AI pointer of this size (pixels) and the mouse arrow would be drawn over each other. Both lie to
+/// the lower right of their tips; the badge makes the AI pointer half as long again.
+fn covers(ai: (i32, i32), mouse: (i32, i32), size: f32) -> bool {
+    let near = |d: i32| (d as f32) > -0.7 * size && (d as f32) < 1.5 * size;
+    near(mouse.0 - ai.0) && near(mouse.1 - ai.1)
+}
+
 /// Half the side of the pointer's square window in DIPs, the target in its middle: room for the
 /// turned arrowhead, its badge, the trail and the tag.
 fn half_box(size: f32, label: bool) -> f32 {
@@ -323,6 +330,8 @@ pub(crate) struct Pointers {
     next_outline: Option<Option<Rect>>,
     trail: VecDeque<((i32, i32), Instant)>,
     last_update: Instant,
+    /// the last time the AI took the lead (hooks clock): a mouse movement of the user after it brings their arrow back
+    lead_us: u64,
     rippling: Option<((i32, i32), f32, Instant)>,
     dirty: bool,
 }
@@ -345,6 +354,7 @@ impl Pointers {
             next_outline: None,
             trail: VecDeque::new(),
             last_update: Instant::now(),
+            lead_us: 0,
             rippling: None,
             dirty: false,
         })
@@ -374,6 +384,9 @@ impl Pointers {
             return;
         }
         self.last_update = Instant::now();
+        if kind.is_some() {
+            self.lead_us = crate::hooks::now_us(); // a new action; news about the last one takes no lead
+        }
         let outline = self.next_outline.take();
         let current = self.waiting.back_mut().or(self.shown.as_mut().map(|s| &mut s.stop));
         if let Some(s) = current.filter(|s| s.at == at) {
@@ -463,6 +476,18 @@ impl Pointers {
             || self.shown.as_ref().is_some_and(|s| {
                 s.started.is_some() || s.pressed.is_some() || s.stop.press || (s.stop.kind == PointerKind::Auto && s.arrived.elapsed() < AUTO_WATCH)
             })
+    }
+
+    /// The AI pointer is on the real mouse, or taking it along: the arrow below it would only be in the way.
+    /// Never when the user has used the mouse since.
+    pub(crate) fn on_the_mouse(&self) -> bool {
+        let Some(s) = &self.shown else { return false };
+        if crate::hooks::user_mouse_at_us() > self.lead_us {
+            return false;
+        }
+        let riding = s.stop.ride && s.started.is_some();
+        // flying past the arrow does not count, that would make it flicker
+        riding || s.started.is_none() && covers(s.stop.at, crate::input::cursor_pos(), self.style.size.clamp(12.0, 96.0) * scale_at(s.stop.at.0, s.stop.at.1))
     }
 
     /// Where the pointer is at this moment.
@@ -1006,6 +1031,16 @@ mod tests {
         assert_eq!(PointerKind::of_control("text"), PointerKind::Auto); // OCR: not known
         assert_eq!(PointerKind::parse("scroll-down"), Some(PointerKind::Scroll(2)));
         assert_eq!(PointerKind::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn one_pointer_where_two_would_overlap() {
+        assert!(covers((500, 500), (500, 500), 44.0));
+        assert!(covers((500, 500), (540, 550), 44.0)); // under the badge
+        assert!(covers((500, 500), (480, 480), 44.0)); // the arrow reaches into the arrowhead
+        assert!(!covers((500, 500), (440, 500), 44.0));
+        assert!(!covers((500, 500), (500, 580), 44.0));
+        assert!(!covers((500, 500), (1200, 90), 44.0));
     }
 
     #[test]

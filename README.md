@@ -14,7 +14,7 @@
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 [![GitHub stars](https://img.shields.io/github/stars/GamingBlazer/computer-use-rust?style=social)](https://github.com/GamingBlazer/computer-use-rust/stargazers)
 
-> 🚧 **Pre-release (v0.4.1).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
+> 🚧 **Pre-release (v0.4.2).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
 > called `desktop-control.exe`; it becomes `computer-use.exe` at release.
 
 <picture>
@@ -164,6 +164,7 @@ It needs Claude Code and Node 18+. **How to switch it on, settings, privacy and 
 
 - **On-screen indicator**: a compact panel at the edge of the screen ("clicking", "typing", "thinking…") with a **Stop button**. No glowing frame around your screen any more. It never takes focus and **never appears in screenshots**.
 - **An AI pointer of its own** glides from element to element with a soft start and landing. **Its badge changes with what it works on**: button, link, text field, check box, list or menu item, dropdown, slider, scrolling, dragging, resizing, keyboard shortcut or reading.
+- **One pointer, not two**: when an app needs the real mouse, your arrow and the AI pointer merge. Move the mouse and your arrow is back at once.
 - **Honest colours**: paler when an action was sent, green with a tick only when the result was confirmed, red with a cross when it failed. The animation never holds the work up.
 - **Done = obvious**: ✓ banner, chime, and **automatic return to your editor** (VS Code, a terminal, …), even if the AI forgets to say it's finished.
 - **Never yanks you around**: if you've switched to another app yourself, it flashes your editor in the taskbar instead.
@@ -342,6 +343,7 @@ Put a `config.json` next to the executable:
 ```
 
 An empty `allowed` list means any app except the built-in blocked ones.
+`"pointer": { "mergeWithMouse": false }` keeps your mouse arrow visible also while the AI pointer is on it.
 
 ---
 
@@ -373,6 +375,8 @@ An empty `allowed` list means any app except the built-in blocked ones.
 Have an idea? [Open an issue](https://github.com/GamingBlazer/computer-use-rust/issues). Feature requests are welcome.
 
 ## 🤝 Contributing
+
+Picking up the work? Start with the [handover notes](docs/HANDOFF.md): current state, how to build, test and release, and what is open.
 
 Pull requests are welcome! Build from source with the MSVC Rust toolchain; see [BUILD.md](BUILD.md).
 Bug reports with the app name, Windows version and the tool call that failed help the most.
