@@ -606,7 +606,7 @@ pub fn snapshot() -> Option<Snap> {
         },
     )
     .ok()?;
-    if std::env::var_os("DC_TRACE").is_some() {
+    if std::env::var_os("CLAUDIVE_TRACE").is_some() {
         eprintln!("snapshot: visited {} nodes, kept {}, complete {}", stats.visited, nodes.len(), stats.complete);
     }
     Some(Snap { hwnd: hwnd.0 as isize, title, nodes, complete: stats.complete })

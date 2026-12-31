@@ -1,6 +1,6 @@
-# Building desktop-control.exe from source
+# Building claudive.exe from source
 
-The released `desktop-control.exe` (on the Releases page) is this Rust project compiled for Windows.
+The released `claudive.exe` (on the Releases page) is this Rust project compiled for Windows.
 You only need to build it if you want to change the server.
 
 ## MSVC route (used for the shipped build)
@@ -10,15 +10,14 @@ With the Visual Studio Build Tools (the C++ workload) and the Rust MSVC toolchai
 
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
     cargo build --release --locked --target x86_64-pc-windows-msvc
-    # -> target\x86_64-pc-windows-msvc\release\desktop-control.exe
+    # -> target\x86_64-pc-windows-msvc\release\claudive.exe
 
 If your toolchain is not in the default `%USERPROFILE%\.rustup` and `%USERPROFILE%\.cargo`, point `RUSTUP_HOME`
 and `CARGO_HOME` at it first, for example `$env:RUSTUP_HOME = 'D:\dev\rust\rustup'` and `$env:CARGO_HOME = 'D:\dev\rust\cargo'`.
 
-Crates beyond `windows`, `serde`, `serde_json`, `base64` and `image`: `rhai` 1.x (the `run_script` language; pure Rust) and `regex` 1.x (`find_text` with `match: regex`). About 3 minutes cold, under 60 s incremental (the exe is about 8 MB). To install a build, stop the running `desktop-control.exe` process (your AI client starts it), copy the new file over the one your client
+Crates beyond `windows`, `serde`, `serde_json`, `base64` and `image`: `rhai` 1.x (the `run_script` language; pure Rust) and `regex` 1.x (`find_text` with `match: regex`). About 3 minutes cold, under 60 s incremental (the exe is about 8 MB). To install a build, stop the running `claudive.exe` process (your AI client starts it), copy the new file over the one your client
 launches, and delete the `target` folder if you no longer need it.
-Tests (all in `tests\`, run with the exe as argument): `mcp_stdio_test.py`, `e2e_stdio.py`, `completion_test.py`, `background_test.py`, `ocr_script_test.py`, `cursor_test.py`, `match_test.py` (window names), `home_test.py` (home window in Windows Terminal, conhost, a GUI app, fallback, homeApp; opens its own windows), `pointer_test.py` (hidden pointer), `keys_script_test.py` (shortcuts in scripts). `host_guard_test.py` (the AI app's own window gets no input, in a Windows Terminal and a console window the test opens), `security_test.py` (the v0.3.2, v0.3.3 and v0.3.4 security fixes, see `docs\SECURITY-REVIEW-0.3.1.md` and `docs\SECURITY-REVIEW-0.3.2.md`: element ids, reading policy, Store apps, `open_app` limits, typing and the clipboard, the Esc stop, takeover, scripts, titles and masking, hooks; it builds tiny dummy windows, some under the exe names of forbidden apps, with `dummy_window.ps1`). The sections of `security_test.py` that need a raised Esc stop, a simulated user touch, dropped hooks or "no AI app found" run only against a debug build, whose hooks are compiled out of the release exe: `cargo build --locked --target x86_64-pc-windows-msvc --target-dir <temp dir>` and `DESKTOP_CONTROL_DEBUG_EXE=<that exe>`. `SEC_ONLY=n1,n4,...` runs only the named sections (see the top of the file). Tests that can touch the clipboard (typing pastes through it) save the clipboard first and put it back; `clipguard.py save|check|restore <file>` does the same around a whole run of suites (keep that file private and delete it afterwards).
-Smoke tests: `desktop-control.exe bench bench\notepad.json`, `python tests\mcp_stdio_test.py <exe>` and `python tests\ocr_script_test.py <exe>`; unit tests (`cargo test --release --target x86_64-pc-windows-msvc`) cover the OCR matcher, the forbidden-app policy, close-chord matching, the `open_app` refusals, the stop's quiet-period rule and the bounded stdin reader. `cargo install cargo-audit --locked` and `cargo audit --db <dir>` check the dependencies against the RustSec advisories.
+`cargo install cargo-audit --locked` and `cargo audit --db <dir>` check the dependencies against the RustSec advisories.
 
 ## gnullvm route (no Visual Studio required)
 
@@ -39,7 +38,7 @@ Then in `%USERPROFILE%\.cargo\config.toml` point the gnullvm target at LLVM-MinG
 Build (the project's own `.cargo/config.toml` already selects the gnullvm target):
 
     cargo build --release
-    # -> target\x86_64-pc-windows-gnullvm\release\desktop-control.exe
+    # -> target\x86_64-pc-windows-gnullvm\release\claudive.exe
 
 Why gnullvm: with the plain `x86_64-pc-windows-gnu` target the `windows` crate produces an
 executable whose import table is not bound by the loader (crash at start-up); the LLVM linker
@@ -49,6 +48,42 @@ Layout: `mcp.rs` (stdio JSON-RPC: MCP 2026-07-28 and legacy, cancellation, progr
 `input.rs` (SendInput, eased pointer glide, keys, clipboard paste), `hooks.rs` (low-level hooks),
 `guards.rs` (the policy: stop, takeover, forbidden and allowed programs, the last look before input, masking), `sync.rs` (a mutex that survives a caught panic), `home.rs` (finds the AI app's window: parent chain, console owner via a short-lived `--console-owner` helper process, foreground fallback, `homeApp`), `client.rs` (the connected client: indicator colour and name), `session.rs`, `apps.rs` (AppsFolder + UserAssist), `uia.rs` (UI Automation),
 `overlay.rs`, `panel.rs`, `pointer.rs` (the indicator: the panel with its buttons, the AI pointer and the ripple; it never replaces the system cursors), `win.rs` (window helpers).
-Live assistant (`docs\LIVE.md`): `broker.rs` (the shared engine: one owner, stop generations, live tasks), `ipc.rs` (named pipe, open to this Windows account only), `adapter.rs` (stdio to pipe), `speech.rs` (`--speak`, Windows voices), `ear.rs` (`--listen`, microphone and offline recogniser), and `host\` (Node: the Claude Agent SDK session, routing of what the user says, narration).
+Live assistant (`docs\LIVE.md`): `broker.rs` (the shared engine: one owner, stop generations, live tasks), `ipc.rs` (named pipe, open to this Windows account only), `adapter.rs` (stdio to pipe), `speech.rs` (`--speak`, Windows voices), `ear.rs` (`--listen`, microphone and offline recogniser), and the live host (`--live-host`: the Claude Code session, routing of what the user says, narration).
 
-Live tests: `cd host; npm install --omit=optional --ignore-scripts; node --test test/*.test.mjs`; `python -B tests\live_broker_test.py <exe>` (no Claude needed). With a Claude Code sign-in, and a test form built once with `csc /target:winexe /out:feasform.exe tests\live_form.cs` (csc comes with .NET Framework): `live_e2e_test.py <exe> <form> task|addition|correction|question|stop|pause|redirect|followup`, `live_parent_test.py <exe> <form> parent`, `live_measure.py <exe> <form> measure`. `one_pointer_test.py <exe> <form>` needs no Claude: the mouse arrow is off only while the AI pointer is on it.
+
+## Tests
+
+With the MSVC toolchain add `--target x86_64-pc-windows-msvc` to each command.
+
+    cargo test                                   # unit tests, then the suites protocol, style and broker: nothing is clicked or typed
+    cargo test --test suites -- <suite>          # one suite; more words pick sections of it
+    cargo test --test suites -- all              # every suite except the three that use a Claude plan
+    cargo test --test suites -- list             # the names
+
+The suites run the real program over stdio, with windows of their own (`tests\suites\window.rs`; some run under the exe names of
+forbidden apps). All but the first three move the real mouse and type: leave mouse and keyboard alone meanwhile, and run one at a time.
+They never touch other windows, stop when a wrong window is in front, refuse to use Notepad while it would restore your own tabs, and put the clipboard back.
+
+| Suite | Checks | Before v0.5.0 |
+|---|---|---|
+| `protocol` | MCP 2026-07-28 and legacy, cancelling, progress | `mcp_stdio_test.py` |
+| `style` | colour and name per client | `client_style_test.py` |
+| `broker` | the shared engine: one owner, direct stop, disconnects, live tasks with a stand-in | `live_broker_test.py` |
+| `look` | pictures of the indicator in `target\tmp\evidence`, to be looked at | `cursor_test.py`, `client_style_test.py` |
+| `match` | windows found by name | `match_test.py` |
+| `notepad` | a whole small task | `e2e_stdio.py` |
+| `background` | `background=true` | `background_test.py` |
+| `completion` | how a task ends (`turn idle away finish`) | `completion_test.py` |
+| `cursor`, `pointer`, `arrow` | the Windows arrow stays visible, is woken while typing, and is off only under the AI pointer | `cursor_test.py`, `pointer_test.py`, `one_pointer_test.py` |
+| `keys` | chords in scripts (`chords altf4 load`) | `keys_script_test.py` |
+| `ocr` | OCR, find, clicks on text, scripts and their limits (`read click script corner forbidden times notepad`) | `ocr_script_test.py` |
+| `home`, `hostguard` | the AI app's own window in Windows Terminal, a console and a GUI app: returned to, never read or typed into | `home_test.py`, `host_guard_test.py` |
+| `security` | the findings of the security reviews; the sections are in `tests\suites\security.rs` | `security_test.py` |
+| `live`, `parent`, `measure` | the live assistant with a real Claude Code sign-in (uses your plan) | `live_e2e_test.py`, `live_parent_test.py`, `live_measure.py` |
+
+Older documents name the former Python files. Some sections of `security` need the test hooks of a debug build (a raised Esc stop,
+a simulated touch ...), which are compiled out of a release. `cargo test` uses a debug build. To test the release exe:
+`CLAUDIVE_EXE=<release exe>` and `CLAUDIVE_DEBUG_EXE=<debug exe>`; `broker`, `arrow` and the live suites then need every session with a server of v0.3 closed.
+
+Release files: `cargo run --example pack -- <tested exe> <empty folder>`.
+

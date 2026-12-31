@@ -1,4 +1,4 @@
-//! `desktop-control.exe bench <calls.json> [--repeat N]`: runs a JSON list of
+//! `claudive.exe bench <calls.json> [--repeat N]`: runs a JSON list of
 //! `{"tool": ..., "args": {...}}` in-process through the same registry the MCP server uses and
 //! prints one line per step (time, images, image size, estimated image tokens, text characters)
 //! plus totals. Image data is never printed.

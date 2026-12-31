@@ -192,7 +192,7 @@ impl RealMouse {
         }
         self.said = Instant::now();
         if unsafe { MagShowSystemCursor(on).as_bool() } {
-            if MERGED.swap(!on, Ordering::Relaxed) == on && std::env::var_os("DC_TRACE").is_some() {
+            if MERGED.swap(!on, Ordering::Relaxed) == on && std::env::var_os("CLAUDIVE_TRACE").is_some() {
                 eprintln!("arrow {}", if on { "on" } else { "off" });
             }
         }
@@ -205,7 +205,7 @@ fn start_arrow_guard() -> bool {
     crate::adapter::spawn_detached(std::process::Command::new(exe).arg("--arrow-guard").arg(std::process::id().to_string())).is_ok()
 }
 
-/// `desktop-control --arrow-guard <pid>`: waits until that server is gone, however it went, and shows the mouse arrow.
+/// `claudive --arrow-guard <pid>`: waits until that server is gone, however it went, and shows the mouse arrow.
 pub fn arrow_guard(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
@@ -249,7 +249,7 @@ pub fn restore_cursors() {
     }
 }
 
-/// `desktop-control --cursor-manager <pid>`: the watchdog of older builds. It is a no-op now apart
+/// `claudive --cursor-manager <pid>`: the watchdog of older builds. It is a no-op now apart
 /// from reloading the cursor scheme, so a stale invocation can never leave anything hidden.
 pub fn cursor_manager(_pid: u32) {
     restore_cursors();
@@ -506,13 +506,13 @@ pub(crate) fn millis(since: Instant) -> f32 {
     since.elapsed().as_secs_f32() * 1000.0 / slow() as f32
 }
 
-/// Debug builds only: DC_TEST_SLOW=4 runs overlay-demo and its animations at a quarter of the speed, so that a slow
+/// Debug builds only: CLAUDIVE_TEST_SLOW=4 runs overlay-demo and its animations at a quarter of the speed, so that a slow
 /// screen recorder catches every frame.
 pub(crate) fn slow() -> u32 {
     #[cfg(debug_assertions)]
     {
         static SLOW: OnceLock<u32> = OnceLock::new();
-        return *SLOW.get_or_init(|| std::env::var("DC_TEST_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 10));
+        return *SLOW.get_or_init(|| std::env::var("CLAUDIVE_TEST_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 10));
     }
     #[cfg(not(debug_assertions))]
     1
@@ -588,7 +588,7 @@ unsafe extern "system" fn passive_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
 
 impl Surface {
     pub(crate) fn new(class: PCWSTR, click_through: bool) -> windows::core::Result<Surface> {
-        let capturable = std::env::var("DESKTOP_CONTROL_CAPTURABLE").map(|v| v == "1").unwrap_or(false);
+        let capturable = std::env::var("CLAUDIVE_CAPTURABLE").map(|v| v == "1").unwrap_or(false);
         let mut ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         if click_through {
             ex |= WS_EX_TRANSPARENT;
@@ -944,7 +944,7 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
         for a in screen.panel.input() {
             act(a);
         }
-        // idle / turn-ended bookkeeping (every 100 ms), like the Python indicator
+        // idle / turn-ended bookkeeping (every 100 ms)
         if last_poll.elapsed() >= Duration::from_millis(100) {
             last_poll = Instant::now();
             crate::hooks::poll_stop();
@@ -1014,7 +1014,7 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
 
 // ---------- overlay-demo ----------
 
-/// `desktop-control.exe overlay-demo`: step through every state. Sends no input, starts no task and
+/// `claudive.exe overlay-demo`: step through every state. Sends no input, starts no task and
 /// never moves the cursor.
 pub fn demo() {
     DEMO.store(true, Ordering::Relaxed);

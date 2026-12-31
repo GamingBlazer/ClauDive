@@ -232,9 +232,9 @@ fn summary(before: Option<&uia::Snap>, probed: Option<(Option<String>, Option<ui
 "), after)
 }
 
-/// DC_TRACE=1 logs where the time of an observation goes (stderr).
+/// CLAUDIVE_TRACE=1 logs where the time of an observation goes (stderr).
 fn trace(what: &str, since: std::time::Instant) {
-    if std::env::var_os("DC_TRACE").is_some() {
+    if std::env::var_os("CLAUDIVE_TRACE").is_some() {
         eprintln!("observe: {what}: {} ms", since.elapsed().as_millis());
     }
 }

@@ -4,5 +4,9 @@
   "apps": {
     "allowed": []
   },
-  "homeApp": ""
+  "homeApp": "",
+  "live": {
+    "enabled": false,
+    "assistant": false
+  }
 }

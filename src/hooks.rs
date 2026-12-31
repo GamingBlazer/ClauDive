@@ -496,12 +496,12 @@ unsafe fn watchdog() {
 /// let a test raise the Esc stop and drop the hooks, which a test cannot do with real input.
 #[cfg(debug_assertions)]
 unsafe fn debug_triggers() {
-    if let Some(p) = std::env::var_os("DC_TEST_STOP_FILE") {
+    if let Some(p) = std::env::var_os("CLAUDIVE_TEST_STOP_FILE") {
         if std::fs::remove_file(&p).is_ok() {
             raise_stop();
         }
     }
-    if let Some(p) = std::env::var_os("DC_TEST_PHYSICAL_FILE") {
+    if let Some(p) = std::env::var_os("CLAUDIVE_TEST_PHYSICAL_FILE") {
         // the file's text, space separated: a window handle (decimal) that counts as the foreground window for this
         // input (none: the real one), then optionally `vk=<number>` (the key, default 0x41), `click=<x>,<y>` (a click
         // there instead of a key) and `mods=1` (Alt or Win held)
@@ -528,12 +528,12 @@ unsafe fn debug_triggers() {
             DEBUG_MODS.store(false, Ordering::Relaxed);
         }
     }
-    if let Some(p) = std::env::var_os("DC_TEST_TOUCH_FILE") {
+    if let Some(p) = std::env::var_os("CLAUDIVE_TEST_TOUCH_FILE") {
         if std::fs::remove_file(&p).is_ok() {
             USER_AT_US.store(now_us(), Ordering::Relaxed); // as if the user had used the mouse just now
         }
     }
-    if let Some(p) = std::env::var_os("DC_TEST_DROP_HOOKS_FILE") {
+    if let Some(p) = std::env::var_os("CLAUDIVE_TEST_DROP_HOOKS_FILE") {
         if std::fs::remove_file(&p).is_ok() {
             // what Windows does to a slow hook: the handles go away, nobody is told
             for slot in [&KB_HOOK, &MS_HOOK] {

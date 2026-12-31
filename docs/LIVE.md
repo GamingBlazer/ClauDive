@@ -10,11 +10,13 @@ that setting the program is the same stdio server as before.
 Claude Code terminal 1 ─ adapter ─┐
 Claude Code terminal 2 ─ adapter ─┤ named pipe   ┌─ desktop engine (one per user session): screen, mouse, keys, panel, pointer
                                   ├──────────────┤  one owner at a time, generations, stop, pause
-live host (Node) ──── host ───────┤              └─ hooks: Esc, Ctrl+Alt+Esc, talk key, your own mouse and keys
+live host (--live-host) ──────────┤              └─ hooks: Esc, Ctrl+Alt+Esc, talk key, your own mouse and keys
   └ Claude session ─ executor ────┘
-     (Agent SDK, your plan sign-in)      speech out: Windows voices, own process   speech in: Windows recogniser, own process
+     (your Claude Code, plan sign-in)    speech out: Windows voices, own process   speech in: Windows recogniser, own process
 ```
 
+- Everything but the Claude session is the one `claudive.exe`, started with different arguments. The Claude session is your
+  own Claude Code (`claude.exe`), run without your settings, plugins and other tools: it only has the desktop tools.
 - The terminal session calls the tool `live_task`. The engine starts the live host if needed and hands the task over.
 - What you say or type goes to the Claude session that is working on that task, not to a new one. When it ends, the terminal
   session gets the result, including what you added. It cannot use the desktop itself meanwhile.
@@ -23,22 +25,27 @@ live host (Node) ──── host ───────┤              └─ 
 
 ## Install (needs your decision; nothing here happens by itself)
 
-1. Keep the current program: copy `desktop-control.exe` and `config.json` to a safe folder.
-2. Close all Claude Code sessions, then put the new `desktop-control.exe` in place of the old one.
-3. In the folder `host`: `npm install --omit=optional --ignore-scripts` (Node 18.14 or newer; only the Claude Agent SDK and what it needs).
-4. In `config.json` beside the program add:
+1. Keep the current program: copy `claudive.exe` and `config.json` to a safe folder.
+2. Close all Claude Code sessions, then put the new `claudive.exe` in place of the old one.
+3. In `config.json` beside the program add:
 
 ```json
-"live": { "enabled": true, "host": ["node", "C:\\path\\to\\host\\host.mjs"] }
+"live": { "enabled": true, "assistant": true }
 ```
 
-5. Start Claude Code. Existing MCP registration, permissions and hooks stay as they are.
+4. Start Claude Code. Existing MCP registration, permissions and hooks stay as they are.
+
+`enabled` alone shares one engine between all sessions; `assistant` lets that engine start the live assistant. Without it, or
+when no Claude Code is found, `live_task` answers at once that the ordinary desktop tools should be used.
+
+Claude Code is looked for in `CLAUDIVE_LIVE_CLAUDE` (the full path of a `claude.exe`), then in `%USERPROFILE%\.local\bin`, then on
+the `PATH`. Only a real `claude.exe` counts, not the `claude.cmd` of an npm installation: ending that would not end the session.
 
 Other keys of `live`: `semanticClicks` (default true: press buttons through UI Automation, without the mouse, where the
-control supports it), `allowTypedControl` (default false: lets `desktop-control.exe live say|pause|resume` speak for you. A program or an AI with a shell could then do so too, and so lift your stop: switch it on only if you accept that).
+control supports it), `allowTypedControl` (default false: lets `claudive.exe live say|pause|resume` speak for you. A program or an AI with a shell could then do so too, and so lift your stop: switch it on only if you accept that).
 
 **Switch off:** remove `live` or set `enabled` to false and restart Claude Code. **Roll back:** close Claude Code, copy the old
-program and `config.json` back. **Remove everything:** also delete the `host` folder and `%LOCALAPPDATA%\ComputerUseLive`.
+program and `config.json` back. **Remove everything:** also delete `%LOCALAPPDATA%\ClauDive`.
 
 ## Using it
 
@@ -46,7 +53,7 @@ program and `config.json` back. **Remove everything:** also delete the `host` fo
 |---|---|
 | Give a desktop task in the terminal | The panel appears and the work starts |
 | Hold **Right Ctrl** and speak | Your sentence joins the task. Needs `consent.microphone` |
-| `desktop-control.exe live say "also make it bold"` in another terminal | The same by text. Needs `allowTypedControl` in `config.json` (see above). What you type into the terminal that gave the task waits until the task is over |
+| `claudive.exe live say "also make it bold"` in another terminal | The same by text. Needs `allowTypedControl` in `config.json` (see above). What you type into the terminal that gave the task waits until the task is over |
 | "stop" / Esc / Stop button | Everything stops at once; it goes on only when you say so |
 | **Ctrl+Alt+Esc** | Emergency stop, also when nothing seems to be running |
 | "pause", "continue" | Holds the work and goes on after a new look at the screen |
@@ -57,7 +64,7 @@ After a task the panel stays `followUpSeconds` for another sentence, then disapp
 
 ## Settings
 
-`%LOCALAPPDATA%\ComputerUseLive\settings.json`. A file of another version is kept as `.bak`.
+`%LOCALAPPDATA%\ClauDive\settings.json`. A file of another version is kept as `.bak`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -81,7 +88,7 @@ speaker verification.
 - Task text, the pictures of the screen and the control texts the assistant looks at go to Anthropic, as with any Claude Code task.
 - Speech is recognised and spoken by Windows on this PC. No sound is stored or sent. There is no cloud recogniser in this build.
 - The pipe is open only to your Windows account and refuses network connections; its key is stored with Windows' data protection (DPAPI).
-- Logs hold times and kinds of events, never what was said, typed or read. They are off unless `DC_LIVE_LOG` or `DC_LIVE_ENGINE_LOG` is set.
+- Logs hold times and kinds of events, never what was said, typed or read. They are off unless `CLAUDIVE_LIVE_LOG` or `CLAUDIVE_LIVE_ENGINE_LOG` is set.
 - The live session uses your Claude plan. It refuses to run on an API key, and stops when the plan is used up.
 
 ## The pointer
@@ -103,8 +110,8 @@ the AI pointer leaves, the task ends, or you move the mouse. Touching the mouse 
 | Part | Licence |
 |---|---|
 | This program | Apache 2.0 |
-| `@anthropic-ai/claude-agent-sdk` | © Anthropic PBC, under Anthropic's own terms; installed by npm, not redistributed here |
+| Claude Code | © Anthropic PBC, under Anthropic's own terms; your own installation is used, nothing of it is redistributed here |
 | Windows voices and speech recognition | Part of Windows |
-| Rust crates, npm packages | See `Cargo.lock` and `host/package-lock.json` |
+| Rust crates | See `Cargo.lock` |
 
 No speech model or voice is shipped or downloaded.

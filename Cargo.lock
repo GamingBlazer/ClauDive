@@ -82,6 +82,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "claudive"
+version = "0.5.0"
+dependencies = [
+ "base64",
+ "image",
+ "regex",
+ "rhai",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
 name = "compact_str"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,20 +142,6 @@ name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
-
-[[package]]
-name = "desktop-control"
-version = "0.4.2"
-dependencies = [
- "base64",
- "image",
- "regex",
- "rhai",
- "serde",
- "serde_json",
- "windows",
- "windows-numerics",
-]
 
 [[package]]
 name = "fdeflate"

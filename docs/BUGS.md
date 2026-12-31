@@ -6,7 +6,7 @@
    - Found 2026-11-09 while cycling through Edge tabs.
 
 2. **finish doesn't return to Claude Code running in Windows Terminal.** `list_apps` shows the Claude Code window (windowsterminal.exe) as `host:false`, and finish says "the VS Code window wasn't found".
-   - Cause: the parent chain is desktop-control.exe <- claude.exe <- pwsh.exe <- explorer.exe. Windows Terminal hosts the console through the default-terminal hand-off, so it is never a parent.
+   - Cause: the parent chain is claudive.exe <- claude.exe <- pwsh.exe <- explorer.exe. Windows Terminal hosts the console through the default-terminal hand-off, so it is never a parent.
    - Fix: resolve the console window that claude.exe or its shell uses (AttachConsole/GetConsoleWindow, then the owner/root-owner of the pseudo-console window, which is the Windows Terminal window). Fall back to the foreground window at task start.
    - Mark that window `host:true`.
    - Make all "VS Code" wording neutral ("your app").

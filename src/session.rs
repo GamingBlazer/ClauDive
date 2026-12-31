@@ -47,7 +47,7 @@ pub fn turn_ended_at_ms(since_ms: u64) -> Option<u64> {
     (ms > since_ms).then_some(ms)
 }
 
-/// `desktop-control.exe turn-ended`: create the turn-ended file next to the exe if needed and set its
+/// `claudive.exe turn-ended`: create the turn-ended file next to the exe if needed and set its
 /// modification time to now. Exit code 0 when it worked.
 pub fn touch_turn_ended() -> i32 {
     let path = turn_ended_path();
@@ -276,7 +276,7 @@ pub fn redact_quoted(msg: &str) -> String {
 fn go_home(ended: &Ended, banner: Option<&str>) -> String {
     use crate::win::Switch;
     let trace = |what: &str| {
-        if std::env::var_os("DC_TRACE").is_some() {
+        if std::env::var_os("CLAUDIVE_TRACE").is_some() {
             eprintln!("go_home: {what}");
         }
     };
@@ -355,7 +355,7 @@ pub fn activity<T>(doing: &str, body: impl FnOnce() -> Result<T, String>) -> Res
     }
     guards::note_fg(false);
     if let Err(e) = &out {
-        if e.starts_with("Computer Use was stopped") || e.contains("screen corner to stop") {
+        if e.starts_with("ClauDive was stopped") || e.contains("screen corner to stop") {
             crate::overlay::end(crate::overlay::STOPPED_TEXT, crate::overlay::STOP_COLOR);
             end();
             return out;

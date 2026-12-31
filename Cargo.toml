@@ -1,14 +1,19 @@
 [package]
-name = "desktop-control"
-version = "0.4.2"
+name = "claudive"
+version = "0.5.0"
 edition = "2021"
-description = "Computer Use (Rust): a fast, safe MCP server that lets any AI agent see and operate every app on Windows"
+description = "ClauDive: a fast, safe MCP server that lets any AI agent see and operate every app on Windows"
 license = "Apache-2.0"
-repository = "https://github.com/GamingBlazer/computer-use-rust"
+repository = "https://github.com/GamingBlazer/ClauDive"
 
 [[bin]]
-name = "desktop-control"
+name = "claudive"
 path = "src/main.rs"
+
+[[test]]
+name = "suites"
+path = "tests/suites/main.rs"
+harness = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -23,6 +28,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode-c
 version = "0.61"
 features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input",

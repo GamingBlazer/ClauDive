@@ -20,7 +20,7 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 pub fn spawn_detached(cmd: &mut std::process::Command) -> io::Result<std::process::Child> {
     use std::process::Stdio;
     // diagnostics on request: what the engine says about itself (no contents), otherwise nothing is kept
-    let log = std::env::var_os("DC_LIVE_ENGINE_LOG").and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+    let log = std::env::var_os("CLAUDIVE_LIVE_ENGINE_LOG").and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.map(Stdio::from).unwrap_or_else(Stdio::null));
     match cmd.creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).spawn() {
         Ok(c) => Ok(c),
@@ -44,9 +44,9 @@ fn start_engine() -> io::Result<()> {
 type Connection = (Arc<Pipe>, BufReader<Reader>, Value);
 
 /// Connects to an engine that is already there and says hello.
-fn greet(role: &str) -> io::Result<Connection> {
+pub fn greet(role: &str) -> io::Result<Connection> {
     let (pipe, token) = ipc::connect()?;
-    let hello = json!({"token": token, "role": role, "host_key": std::env::var("DC_LIVE_HOST_KEY").ok(), "exec_key": std::env::var("DC_LIVE_EXEC_KEY").ok()});
+    let hello = json!({"token": token, "role": role, "host_key": std::env::var("CLAUDIVE_LIVE_HOST_KEY").ok(), "exec_key": std::env::var("CLAUDIVE_LIVE_EXEC_KEY").ok()});
     pipe.write(format!("{hello}\n").as_bytes())?;
     let mut r = BufReader::new(Reader(pipe.clone()));
     let mut line = Vec::new();
@@ -228,7 +228,7 @@ pub fn run(role: &str) -> i32 {
     0
 }
 
-/// `desktop-control.exe live <method> [json params]`: one request from the command line, the answer on stdout.
+/// `claudive.exe live <method> [json params]`: one request from the command line, the answer on stdout.
 pub fn once(method: &str, params: Value) -> i32 {
     let (p, mut r, _) = match open("control") {
         Ok(x) => x,

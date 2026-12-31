@@ -679,7 +679,7 @@ fn run_actions(a: Value) -> Result<Vec<Content>, String> {
                     log.push(format!("{n}. CANCELLED by the client or paused by the user; remaining steps skipped"));
                     break;
                 }
-                Err(e) if e.starts_with("Computer Use was stopped") || e.contains("screen corner to stop") => {
+                Err(e) if e.starts_with("ClauDive was stopped") || e.contains("screen corner to stop") => {
                     log.push(format!("{n}. STOPPED: user triggered the fail-safe (Esc or mouse in a corner)"));
                     overlay::end(overlay::STOPPED_TEXT, overlay::STOP_COLOR);
                     break;
@@ -713,7 +713,7 @@ fn status(_a: Value) -> Result<Vec<Content>, String> {
     let stopped = hooks::STOP.load(std::sync::atomic::Ordering::Relaxed);
     let allowed = guards::ALLOWED.lock().unwrap().clone();
     let lines = vec![
-        format!("desktop-control {} (Rust); protocol {} (also {})", env!("CARGO_PKG_VERSION"), crate::mcp::PROTOCOL, crate::mcp::SUPPORTED[1..].join(", ")),
+        format!("claudive {} (Rust); protocol {} (also {})", env!("CARGO_PKG_VERSION"), crate::mcp::PROTOCOL, crate::mcp::SUPPORTED[1..].join(", ")),
         format!("monitors: {}",
             mons.iter().enumerate().map(|(i, m)| format!("{}: {}x{} at ({}, {})", i + 1, m.rect.width, m.rect.height, m.rect.left, m.rect.top)).collect::<Vec<String>>().join("; ")),
         match &work {
@@ -740,7 +740,7 @@ fn status(_a: Value) -> Result<Vec<Content>, String> {
         format!("input clock: user_at {} us, baseline {} us, now {} us", hooks::user_at_us(), guards::BASELINE_US.load(std::sync::atomic::Ordering::Relaxed), hooks::now_us()),
     ];
     set_structured(json!({
-        "server": "desktop-control",
+        "server": "claudive",
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::mcp::PROTOCOL,
         "supportedVersions": crate::mcp::SUPPORTED,

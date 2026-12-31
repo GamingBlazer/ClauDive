@@ -407,7 +407,7 @@ pub fn press_checked(keys: &[String], check: &dyn Fn() -> Result<(), String>) ->
         }
     }
     KEYBOARD_ACTIVITY.store(true, std::sync::atomic::Ordering::Relaxed);
-    if std::env::var_os("DC_LEGACY_KEYS").is_some() {
+    if std::env::var_os("CLAUDIVE_LEGACY_KEYS").is_some() {
         check()?;
         press_legacy(&vks);
         return Ok(format!("pressed {}", names.join("+")));
@@ -462,7 +462,7 @@ fn chord(mods: &[u16], rest: &[u16], check: &dyn Fn() -> Result<(), String>) -> 
 }
 
 /// The v0.3.0 behaviour (everything down at once, 20 ms, everything up), kept behind the
-/// DC_LEGACY_KEYS environment variable so tests can compare it with the new one.
+/// CLAUDIVE_LEGACY_KEYS environment variable so tests can compare it with the new one.
 fn press_legacy(vks: &[(u16, bool)]) {
     let mut down = Vec::new();
     for (vk, shift) in vks {
@@ -498,7 +498,7 @@ fn pointer_showing() -> Option<bool> {
 
 fn wake_disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| std::env::var_os("DC_NO_POINTER_WAKE").is_some())
+    *OFF.get_or_init(|| std::env::var_os("CLAUDIVE_NO_POINTER_WAKE").is_some())
 }
 
 /// Bring a hidden pointer back, only while a task is active and only when the user is not moving
@@ -553,13 +553,13 @@ fn wake_now() -> bool {
         }
         unsafe { let _ = SetCursorPos(x, y); }
         if pointer_showing() == Some(true) {
-            if std::env::var_os("DC_TRACE").is_some() {
+            if std::env::var_os("CLAUDIVE_TRACE").is_some() {
                 eprintln!("wake_pointer: pointer was hidden, shown again at ({x}, {y}) (now {:?})", cursor_pos());
             }
             return true;
         }
     }
-    if std::env::var_os("DC_TRACE").is_some() {
+    if std::env::var_os("CLAUDIVE_TRACE").is_some() {
         eprintln!("wake_pointer: pointer still hidden after the nudge");
     }
     false

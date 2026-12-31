@@ -1,7 +1,7 @@
-//! Desktop-control MCP server for Windows, in Rust.
+//! ClauDive MCP server for Windows, in Rust.
 //!
-//! Same tool names and arguments as the Python `server.py`, so existing MCP clients and the
-//! user's instructions need no changes.
+//! Tool names and arguments stay stable between versions, so existing MCP clients and the user's
+//! instructions need no changes.
 
 mod actions;
 mod adapter;
@@ -18,6 +18,7 @@ mod home;
 mod hooks;
 mod input;
 mod ipc;
+mod live;
 mod mcp;
 mod observe;
 mod ocr;
@@ -82,6 +83,7 @@ fn main() {
             Some(role @ ("host" | "executor")) => std::process::exit(adapter::run(role)),
             _ => std::process::exit(2),
         },
+        Some("--live-host") => std::process::exit(live::run()),
         Some("live") => {
             let params = args.get(3).map(|p| serde_json::from_str(p).unwrap_or_else(|_| serde_json::json!({"text": p}))).unwrap_or(serde_json::json!({}));
             std::process::exit(adapter::once(args.get(2).map(String::as_str).unwrap_or("status"), params));
@@ -123,7 +125,7 @@ fn main() {
     guards::reset_baseline();
     if args.get(1).map(String::as_str) == Some("ocr-bench") {
         let Some(path) = args.get(2) else {
-            eprintln!("usage: desktop-control.exe ocr-bench <image.png> [--repeat N] [--find TEXT]");
+            eprintln!("usage: claudive.exe ocr-bench <image.png> [--repeat N] [--find TEXT]");
             std::process::exit(2);
         };
         let repeat = args.iter().position(|a| a == "--repeat").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(3usize);
@@ -137,7 +139,7 @@ fn main() {
     let registry = tools::registry();
     if args.get(1).map(String::as_str) == Some("bench") {
         let Some(path) = args.get(2) else {
-            eprintln!("usage: desktop-control.exe bench <calls.json> [--repeat N] [--show]");
+            eprintln!("usage: claudive.exe bench <calls.json> [--repeat N] [--show]");
             std::process::exit(2);
         };
         let repeat = args.iter().position(|a| a == "--repeat").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(1usize).max(1);

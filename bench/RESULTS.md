@@ -1,4 +1,4 @@
-# desktop-control 0.2.0: before and after
+# claudive 0.2.0: before and after
 
 Machine: this PC (two monitors, Windows 11 22631), Notepad (WinUI) as the test app.
 `bench\notepad.json` = open Notepad, screenshot its window, type two lines, Ctrl+End, list_elements,
@@ -102,7 +102,7 @@ windows of the processes above it as its home); other windows are two WinForms f
 
 ## Found on the way: the server instructions were being cut off
 
-`claude --debug mcp get Computer-Use` logs "Server instructions truncated ... to 4096 chars": Claude Code keeps
+`claude --debug mcp get ClauDive` logs "Server instructions truncated ... to 4096 chars": Claude Code keeps
 only the first 4096 characters. The old `instructions.txt` (5150 chars) lost its last paragraph (the
 confirm-first rules and the Esc/fail-safe note); a first draft of the new one (6556) would have lost more.
 It is now rewritten to 3994 characters with every rule kept and the new options added, and the debug log no
@@ -115,7 +115,7 @@ after the deploy (Claude Code 2.1.319).
 
 ---
 
-# desktop-control 0.3.0: OCR, one find, script mode
+# claudive 0.3.0: OCR, one find, script mode
 
 Same machine and the same Notepad flow. Raw output: `bench\before_v03.txt` (the deployed 0.2.0 build, run at the start
 of this work), `bench\after_v03.txt` (0.3.0, single calls), `bench\script_v03.txt` (0.3.0, `notepad_script.json`).
@@ -156,7 +156,7 @@ read_text, clear, close, wait_gone) + `finish`.
 
 - This PC has one 1920x1080 monitor now, so a real 2560x1440 monitor could not be captured: the 2560x1440 figure is the
   engine on a 2560x1440 image filled with dense 11 pt text (a harder case than most screens), through the same
-  recognition path (`desktop-control.exe ocr-bench image.png --repeat 5`). The capture and pixel-hash of such a monitor
+  recognition path (`claudive.exe ocr-bench image.png --repeat 5`). The capture and pixel-hash of such a monitor
   add on top; not measured. `OcrEngine.MaxImageDimension` is 10000 here, so no scaling or tiling was needed; the
   scale-down path for larger images exists but could not be exercised (no image over 10000 px was tried).
 - A repeat `find_text` on an unchanged picture is a cache hit: about 10 ms round trip on a window (capture + hash,
@@ -182,7 +182,7 @@ title bar):
 | corner fail-safe inside a script | the pointer put in the top-left corner while `loop { sleep(100) }` ran: the script stopped with the "moved the mouse to a screen corner" error |
 | forbidden apps inside scripts | a test program named `keepassxc.exe` (a forbidden exe name, containing only a text box) with a window "DC Forbidden Test Window": `screenshot` of it then `type_text` in a script -> "refusing to control keepassxc.exe"; the same with `click`; `find_text` on it (tool and script) refused too. Unit tests (`cargo test`) cover the policy function: password managers, Windows Security, lock screen, `apps.allowed`, and that the forbidden list beats the allowed list |
 | earlier tests | `mcp_stdio_test.py` ALL OK (tool count 18 -> 22 and the read-only set updated in the test), `e2e_stdio.py` ok, `completion_test.py` ALL OK, `background_test.py` ALL OK, `bench\notepad.json` ran without errors |
-| cursor (separate commit "Never swap system cursors") | `tests\cursor_test.py` ALL OK: the detector sees a blank arrow (0 visible pixels) and a scheme reload restores it (144 px); during a task the arrow is intact (144 px) and no `--cursor-manager` process exists; the server force-killed mid-task with `taskkill /F /PID` leaves the cursor showing (144 px); a stale `--cursor-manager 1` call exits at once; start-up repairs a blanked arrow; with the debug switch `DESKTOP_CONTROL_CAPTURABLE=1` a monitor screenshot shows the halo, pill and glows, without it none of them (`bench\evidence\cursor_halo_*.jpg`, on a white full-screen window of the test) |
+| cursor (separate commit "Never swap system cursors") | `tests\cursor_test.py` ALL OK: the detector sees a blank arrow (0 visible pixels) and a scheme reload restores it (144 px); during a task the arrow is intact (144 px) and no `--cursor-manager` process exists; the server force-killed mid-task with `taskkill /F /PID` leaves the cursor showing (144 px); a stale `--cursor-manager 1` call exits at once; start-up repairs a blanked arrow; with the debug switch `CLAUDIVE_CAPTURABLE=1` a monitor screenshot shows the halo, pill and glows, without it none of them (`bench\evidence\cursor_halo_*.jpg`, on a white full-screen window of the test) |
 
 Not verified: the physical Esc kill switch inside a script (the hook ignores injected keys, so a script test cannot press it;
 the script calls the same `guards::check_failsafe` as every other action, which the corner test exercises);
@@ -206,7 +206,7 @@ OCR languages other than en-US; OCR of an image above `MaxImageDimension`; a rea
 - `instructions.txt` is 4013 characters (limit 4096).
 - The test count of `mcp_stdio_test.py` and its read-only tool set were updated for the four new tools.
 
-# desktop-control 0.3.2: security fixes
+# claudive 0.3.2: security fixes
 
 `bench\notepad.json`, 3 runs, raw output in `bench\after_v032.txt`. Per run (sum of step times) 2605 ms, against about
 2830 ms measured for 0.3.1 and 2362 ms for 0.3.0: the new guards (a last look before every key and button, the program
@@ -216,7 +216,7 @@ paste per line now waits for the line break and for the text, and checks the pas
 list_elements 105, read_text 5, the three clean-up key steps 73, 41 and 107, run_actions 61, finish 7. Run 1 was 3040 ms
 wall because of the cold Notepad start (open_app 2016 ms).
 
-# desktop-control 0.3.3: the 0.3.2 re-check fixes
+# claudive 0.3.3: the 0.3.2 re-check fixes
 
 `bench
 otepad.json`, 3 runs, raw output in `benchfter_v033.txt`. Per run (sum of step times) 2632 ms against 2605 ms

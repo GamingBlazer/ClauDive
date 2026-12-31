@@ -1,4 +1,4 @@
-//! `desktop-control.exe --listen`: the microphone and an offline recogniser, as a process of its own. The microphone is
+//! `claudive.exe --listen`: the microphone and an offline recogniser, as a process of its own. The microphone is
 //! open only between "start" and "stop", so Windows' own microphone sign tells the truth, and no sound is ever stored or
 //! sent anywhere: it is recognised in memory by the speech recogniser that comes with Windows (SAPI 5, English).
 //!   in:  {"op":"config","phrases":["stop","pause",...],"dictation":true}  {"op":"start"}  {"op":"stop"}

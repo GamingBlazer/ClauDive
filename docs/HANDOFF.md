@@ -1,6 +1,6 @@
 # Handover: continue this work on another PC
 
-As of v0.4.2 (31 December 2026). Everything needed is in this repository; nothing depends on the PC it was written on.
+As of v0.5.0 (31 December 2026). Everything needed is in this repository; nothing depends on the PC it was written on.
 
 **With Claude Code:** clone the repo, open Claude Code in that folder and say:
 
@@ -8,8 +8,9 @@ As of v0.4.2 (31 December 2026). Everything needed is in this repository; nothin
 
 ## What this is
 
-`desktop-control.exe` is an MCP server in Rust that lets an AI agent see and operate Windows. On top of it there is an optional
-live assistant (`live.enabled`, off by default): one shared engine, a small panel, speech, and a Node host with a Claude session.
+`claudive.exe` is an MCP server in Rust that lets an AI agent see and operate Windows. On top of it there is an optional
+live assistant (`live.enabled`, off by default): one shared engine, a small panel, speech, and a host with a Claude session. Everything is
+Rust, the tests and the release packer too.
 
 | Read | For |
 |---|---|
@@ -21,10 +22,9 @@ live assistant (`live.enabled`, off by default): one shared engine, a small pane
 
 ## Set up
 
-1. Windows 10 or 11 x64, Git, Rust (MSVC toolchain with the C++ Build Tools), Python 3.12+. For the live assistant also Node 18+ and Claude Code.
-2. `git clone https://github.com/GamingBlazer/computer-use-rust`
-3. Build as in [BUILD.md](../BUILD.md), "MSVC route".
-4. Unit tests: `cargo test --release --target x86_64-pc-windows-msvc`, and in `host`: `npm install --omit=optional --ignore-scripts`, then `node --test test/*.test.mjs`.
+1. Windows 10 or 11 x64, Git, Rust with one of the two toolchains in [BUILD.md](../BUILD.md). For the live assistant also Claude Code.
+2. `git clone https://github.com/GamingBlazer/ClauDive`
+3. Build as in [BUILD.md](../BUILD.md), then `cargo test`: the unit tests and the suites that click nothing.
 
 ## The AI pointer (latest work)
 
@@ -34,10 +34,10 @@ live assistant (`live.enabled`, off by default): one shared engine, a small pane
   (`MagShowSystemCursor`). `Pointers::on_the_mouse` decides. The arrow comes back when the AI pointer leaves, the task ends, the user moves the
   mouse, or the server ends; `--arrow-guard` covers a killed server, and `"pointer": {"mergeWithMouse": false}` in `config.json` switches it
   all off. Never swap the system cursors for blank ones instead: an old build did, and a crash left them invisible.
-- See it without clicking anything: `desktop-control.exe overlay-demo`. For chosen places: `overlay-demo "button,400,300,150,46;text,400,400,340,40"`.
-- For recordings: `DC_TEST_SLOW=4` slows the demo down (debug builds only), `DESKTOP_CONTROL_CAPTURABLE=1` lets screen recorders see the overlay.
+- See it without clicking anything: `claudive.exe overlay-demo`. For chosen places: `overlay-demo "button,400,300,150,46;text,400,400,340,40"`.
+- For recordings: `CLAUDIVE_TEST_SLOW=4` slows the demo down (debug builds only), `CLAUDIVE_CAPTURABLE=1` lets screen recorders see the overlay.
   Recorders may paint the arrow in by themselves, even while Windows does not show it: judge the merged pointer on the monitor, not from a recording.
-- `tests/one_pointer_test.py` checks when the arrow is switched off and on, also after the server was killed.
+- The suite `arrow` checks when the arrow is switched off and on, also after the server was killed.
 
 ## Rules worth keeping
 
@@ -64,6 +64,6 @@ live assistant (`live.enabled`, off by default): one shared engine, a small pane
 1. Raise the version in `Cargo.toml` and `Cargo.lock`, and the pre-release line in the README.
 2. Build the release exe and run the suites in BUILD.md on exactly that file.
 3. Commit to `main` and tag it `vX.Y.Z`.
-4. `python scripts/pack.py . <empty folder> X.Y.Z` makes the three files for the GitHub release: `desktop-control.exe`, `computer-use-rust-vX.Y.Z-windows-x64.zip` (the exe, INSTALL.txt, `host/`
-   without its tests, `docs/LIVE.md`, `docs/TECHNICAL.md`, the pictures the README shows, README, LICENSE, `config.example.json`) and `SHA256SUMS.txt`.
+4. `cargo run --example pack -- <that exe> <empty folder>` makes the three files for the GitHub release: `claudive.exe`, `claudive-vX.Y.Z-windows-x64.zip` (the exe, INSTALL.txt,
+   `docs/LIVE.md`, `docs/TECHNICAL.md`, the pictures the README shows, README, LICENSE, `config.example.json`) and `SHA256SUMS.txt`.
 5. Attach them, download them again and compare the checksums.

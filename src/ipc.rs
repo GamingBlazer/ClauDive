@@ -146,14 +146,14 @@ fn user_sid() -> windows::core::Result<String> {
     }
 }
 
-/// One engine per Windows session; `DC_LIVE_INSTANCE` gives tests and development builds their own.
+/// One engine per Windows session; `CLAUDIVE_LIVE_INSTANCE` gives tests and development builds their own.
 pub fn instance() -> String {
     let mut session = 0;
     unsafe {
         let _ = ProcessIdToSessionId(std::process::id(), &mut session);
     }
-    let extra: String = std::env::var("DC_LIVE_INSTANCE").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
-    let mut name = format!("ComputerUseLive-{session}");
+    let extra: String = std::env::var("CLAUDIVE_LIVE_INSTANCE").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+    let mut name = format!("ClauDive-{session}");
     if !extra.is_empty() {
         name.push('-');
         name.push_str(&extra);
@@ -169,7 +169,7 @@ fn pipe_name() -> HSTRING {
 
 fn token_path() -> io::Result<std::path::PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
-    let dir = std::path::PathBuf::from(base).join("ComputerUseLive");
+    let dir = std::path::PathBuf::from(base).join("ClauDive");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(format!("{}.key", instance())))
 }

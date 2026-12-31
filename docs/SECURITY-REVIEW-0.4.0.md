@@ -1,5 +1,8 @@
 # Security review of the live assistant (v0.4.0), 2026-12-31
 
+> The live host reviewed here was a Node program. After v0.4.2 it was rewritten in Rust (`src/live`) with the same rules and tests; the rewrite itself
+> has not had an independent review.
+
 Independent static review (Opus) of the shared engine, the named pipe, the live host and the new click path. It found three high,
 eight medium and one low item. All were fixed before the release; the shared-engine and host tests cover the ones marked T.
 

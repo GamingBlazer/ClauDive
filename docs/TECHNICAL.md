@@ -1,6 +1,6 @@
-# Technical reference: desktop-control MCP server for Windows
+# Technical reference: claudive MCP server for Windows
 
-> Pre-release notes. The program is still `desktop-control.exe`; it will be renamed `computer-use.exe` for v1.0.
+> Pre-release notes.
 > The landing page is [../README.md](../README.md).
 
 A native Rust MCP server that lets an AI client see and drive the Windows desktop:
@@ -14,10 +14,10 @@ One file (about 8 MB), no runtime needed, 22 tools.
 
 ## Install
 
-1. Build it (see [../BUILD.md](../BUILD.md)) or download a release, and put `desktop-control.exe` somewhere permanent.
+1. Build it (see [../BUILD.md](../BUILD.md)) or download a release, and put `claudive.exe` somewhere permanent.
 2. Register it with your MCP client, e.g. Claude Code:
 
-       claude mcp add --scope user computer-use -- "C:\Tools\computer-use\desktop-control.exe"
+       claude mcp add --scope user claudive -- "C:\Tools\claudive\claudive.exe"
 
 3. Restart the client and ask for something on screen, e.g. "Open Notepad and type hello".
 
@@ -126,16 +126,16 @@ and 2025-03-26. `notifications/cancelled` stops a running tool (no response is s
 `notifications/progress` is sent per `run_actions` step and per `run_script` action when the request has a `progressToken`.
 Tasks, multi round-trip requests and the HTTP transport are not implemented (local stdio server,
 short or cancellable calls, no mid-call user input, static tool list).
-Protocol check: `python tests\mcp_stdio_test.py [path\to\desktop-control.exe]`.
+Protocol check: `cargo test --test suites -- protocol`.
 
 ## Benchmark
 
-    desktop-control.exe bench bench\notepad.json --repeat 3 [--show]
+    claudive.exe bench bench\notepad.json --repeat 3 [--show]
 
 runs a JSON list of `{"tool": ..., "args": {...}}` in-process through the same registry and prints,
 per step, the time, number of images, image size, estimated image tokens (width x height / 750) and
 text characters, then totals. `--show` also prints the text results. `bench\RESULTS.md` compares the
-build before and after the speed work and the script flow against the single-call flow. OCR timing on an image: `desktop-control.exe ocr-bench image.png --repeat 5 [--find TEXT]`. Other checks: `tests\background_test.py`, `tests\completion_test.py`, `tests\ocr_script_test.py` (OCR on a window UI Automation cannot read, the click_element fallback, scripts and their limits, the forbidden-app guard inside a script; `ocr_form.ps1`, `forbidden_window.ps1` and `ocr_image.ps1` are its helpers).
+build before and after the speed work and the script flow against the single-call flow. OCR timing on an image: `claudive.exe ocr-bench image.png --repeat 5 [--find TEXT]`. A picture to try it on: `cargo test --test suites -- ocr-picture 2560 1440 page.png`. All other checks: [../BUILD.md](../BUILD.md).
 
 ## When a task ends
 
@@ -181,7 +181,7 @@ inside their `ApplicationFrameHost` window (`Windows.UI.Core.CoreWindow`); an un
 ## Stopping the AI
 
 Press the physical **Esc** key or slam the mouse into a screen corner. Esc blocks every screen tool until it is lifted,
-and it lifts only when BOTH hold: the agent's turn is over (the turn-ended file, `desktop-control.exe turn-ended`, run by a
+and it lifts only when BOTH hold: the agent's turn is over (the turn-ended file, `claudive.exe turn-ended`, run by a
 client's Stop hook, touched after the stop, or 30 s without any tool call) AND a physical, non-injected key press or click
 was seen after the stop **in your AI app**: it counts only when the foreground window, at that moment, is one of the AI
 app's windows (a key or click in any other app never lifts it); a click must also lie inside that window's rectangle (the foreground window at button-down is the one being left), and a key must not be a modifier or Windows key nor pressed while Alt or a Windows key is down (Alt+Tab and Win+R are not answers), and on the turn-ended path only when it came after the
@@ -229,19 +229,17 @@ windows are the AI app's (the one in front when the task starts, else the topmos
 
 ## Checks
 
-The Python tests in `tests/` (Python 3.12+, standard library only) drive the server over raw stdio.
-They find the exe in this order: `DESKTOP_CONTROL_EXE`, `..\..\desktop-control.exe`, then the cargo
-`target` folders. They only touch Notepad and windows they create themselves.
+The tests in `tests/suites` drive the real program over stdio. They only touch Notepad and windows they create themselves.
 
-    python -I tests\mcp_stdio_test.py     # protocol: 2026-07-28 and legacy, cancellation, progress (no screen input)
-    python -I tests\client_style_test.py  # indicator colour and name per client (no screen input)
-    python -I tests\e2e_stdio.py          # end to end in Notepad
-    desktop-control.exe bench bench
-otepad.json   # speed and token cost
+    cargo test                                 # unit tests, then protocol, client style and shared engine (nothing is clicked)
+    cargo test --test suites -- notepad        # end to end in Notepad
+    claudive.exe bench bench\notepad.json      # speed and token cost
+
+Every suite is listed in [../BUILD.md](../BUILD.md).
 
 ## Uninstall
 
-    claude mcp remove --scope user computer-use
+    claude mcp remove --scope user claudive
 
 then delete the exe and, if you added one, the `turn-ended` Stop hook from your client's settings.
 
@@ -255,5 +253,5 @@ then delete the exe and, if you added one, the `turn-ended` Stop hook from your 
   `"pointer": {"mergeWithMouse": false}` in `config.json` switches this off. Older builds swapped the system cursors for a blank one during a task, which left
   them invisible if the server was killed; the server now reloads the cursor scheme once at start-up and
   `--cursor-manager` is only a harmless no-op. When stopping the server, stop the exact process by id, not
-  every `desktop-control.exe` by image name.
+  every `claudive.exe` by image name.
 - `src/` holds the Rust sources; [../BUILD.md](../BUILD.md) explains the toolchain.

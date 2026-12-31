@@ -99,7 +99,7 @@ pub fn drop_client(id: u64) {
 }
 
 fn server_info() -> Value {
-    json!({"name": "desktop-control", "version": env!("CARGO_PKG_VERSION")})
+    json!({"name": "claudive", "version": env!("CARGO_PKG_VERSION")})
 }
 
 /// True when the request that is executing was cancelled or interrupted; long operations poll this.

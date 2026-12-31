@@ -148,7 +148,7 @@ pub fn pid_of(hwnd: HWND) -> u32 {
 pub fn exe_name(pid: u32) -> String {
     // debug builds only: a test makes one process "unidentifiable" (as an elevated or protected program is)
     #[cfg(debug_assertions)]
-    if std::env::var("DC_TEST_UNKNOWN_EXE_PID").ok().and_then(|v| v.parse::<u32>().ok()) == Some(pid) {
+    if std::env::var("CLAUDIVE_TEST_UNKNOWN_EXE_PID").ok().and_then(|v| v.parse::<u32>().ok()) == Some(pid) {
         return String::new();
     }
     unsafe {
@@ -513,7 +513,7 @@ pub fn bring_to_front(hwnd: HWND) -> bool {
             }
             let t0 = std::time::Instant::now();
             let tr = |w: &str| {
-                if std::env::var_os("DC_TRACE").is_some() {
+                if std::env::var_os("CLAUDIVE_TRACE").is_some() {
                     eprintln!("bring_to_front: {w} at {} ms", t0.elapsed().as_millis());
                 }
             };
@@ -548,7 +548,7 @@ pub enum Switch {
 pub fn bring_to_front_robust(hwnd: HWND) -> Switch {
     let t0 = std::time::Instant::now();
     let trace = |what: &str| {
-        if std::env::var_os("DC_TRACE").is_some() {
+        if std::env::var_os("CLAUDIVE_TRACE").is_some() {
             eprintln!("bring_to_front_robust: {what} at {} ms", t0.elapsed().as_millis());
         }
     };

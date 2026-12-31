@@ -230,7 +230,7 @@ pub fn recognise_with(img: &RgbaImage, lang: Option<&str>, use_cache: bool) -> R
     Ok(rec)
 }
 
-/// `desktop-control.exe ocr-bench <image> [--repeat N] [--find TEXT]`: OCR timing on an image file
+/// `claudive.exe ocr-bench <image> [--repeat N] [--find TEXT]`: OCR timing on an image file
 /// (the engine, not the capture): the first run includes creating the engine.
 pub fn bench_file(path: &str, repeat: usize, find: Option<&str>) -> i32 {
     let img = match image::open(path) {

@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🖥️ Computer Use (Rust)
+# 🖥️ ClauDive
 
 ### Give any AI agent fast, safe hands on your Windows desktop.
 
@@ -12,32 +12,32 @@
 ![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-6E56CF)
 ![Single file](https://img.shields.io/badge/install-one%20.exe-success)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
-[![GitHub stars](https://img.shields.io/github/stars/GamingBlazer/computer-use-rust?style=social)](https://github.com/GamingBlazer/computer-use-rust/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/GamingBlazer/ClauDive?style=social)](https://github.com/GamingBlazer/ClauDive/stargazers)
 
-> 🚧 **Pre-release (v0.4.2).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
-> called `desktop-control.exe`; it becomes `computer-use.exe` at release.
+> 🚧 **Pre-release (v0.5.0).** Everything below works today unless marked *planned* or *experimental*. Up to v0.4.2 the project was called
+> *Computer Use (Rust)* and its program `desktop-control.exe`.
 
 <picture>
   <source srcset="docs/demo.webp" type="image/webp">
-  <img src="docs/demo.gif" alt="Demo: an AI agent opens several sites in Edge tabs, looks up Rust on Wikipedia, closes the extra tabs and writes a short summary in WordPad with Computer Use (Rust)" width="900">
+  <img src="docs/demo.gif" alt="Demo: an AI agent opens several sites in Edge tabs, looks up Rust on Wikipedia, closes the extra tabs and writes a short summary in WordPad with ClauDive" width="900">
 </picture>
 
 <sub>Real run: three sites opened in tabs, a Wikipedia search, the extra tabs closed, then a summary typed in WordPad. Only idle waits (page loads, pauses) play at 3x speed. Recorded with v0.3, which still had the glowing frame.</sub>
 
-**[What is it?](#-what-is-computer-use-rust)** · **[Why it's different](#-why-its-different)** · **[All features](#-all-features)** · **[Benchmarks](#-benchmarks)** · **[Live assistant](#%EF%B8%8F-live-assistant-experimental)** · **[Quick start](#-quick-start)** · **[Safety](#%EF%B8%8F-safety-first)** · **[FAQ](#-faq)**
+**[What is it?](#-what-is-claudive)** · **[Why it's different](#-why-its-different)** · **[All features](#-all-features)** · **[Benchmarks](#-benchmarks)** · **[Live assistant](#%EF%B8%8F-live-assistant-experimental)** · **[Quick start](#-quick-start)** · **[Safety](#%EF%B8%8F-safety-first)** · **[FAQ](#-faq)**
 
-### ⭐ If Computer Use (Rust) saves you time, please [star the repo](https://github.com/GamingBlazer/computer-use-rust/stargazers). It helps others find it! ⭐
+### ⭐ If ClauDive saves you time, please [star the repo](https://github.com/GamingBlazer/ClauDive/stargazers). It helps others find it! ⭐
 
 </div>
 
 ---
 
-## 🤔 What is Computer Use (Rust)?
+## 🤔 What is ClauDive?
 
 AI assistants like Claude, ChatGPT/Codex, Gemini and Copilot are great at *thinking*, but on their own they can't
 **click a button, fill in a form or use the apps on your PC**.
 
-**Computer Use (Rust)** gives them that ability. It's a small program that runs on your Windows PC and lets your AI assistant:
+**ClauDive** gives them that ability. It's a small program that runs on your Windows PC and lets your AI assistant:
 
 - 👀 **see** your screen and understand what's on it (buttons, fields, menus, text),
 - 🖱️ **operate** any app with the mouse and keyboard, the way a person would,
@@ -48,7 +48,7 @@ all while **you stay in control**: press **Esc** at any moment and it stops inst
 It talks to your AI through **MCP (Model Context Protocol)**, the open standard that AI apps use to connect to tools.
 Set it up once and your assistant can say *"Open Excel, fill in this table and save it as a PDF"* and actually do it.
 
-> **In one sentence:** Computer Use (Rust) turns your AI chat into an assistant that can actually use your computer,
+> **In one sentence:** ClauDive turns your AI chat into an assistant that can actually use your computer,
 > quickly, safely and in any app.
 
 ### Who is it for?
@@ -65,7 +65,7 @@ Set it up once and your assistant can say *"Open Excel, fill in this table and s
 ## 🚀 Why it's different
 
 Most desktop agents are slow because they **screenshot after every click**, **wait fixed delays** and **re-think every
-single step**. Computer Use (Rust) is built the other way round:
+single step**. ClauDive is built the other way round:
 
 | | |
 |---|---|
@@ -84,7 +84,7 @@ single step**. Computer Use (Rust) is built the other way round:
 
 Same Notepad task (open, screenshot, type, keys, read back, close), average of 3 runs on Windows 11:
 
-| | Classic screenshot-per-action | **Computer Use (Rust)** |
+| | Classic screenshot-per-action | **ClauDive** |
 |---|---:|---:|
 | Wall time per run | 4.2 s | **2.9 s** (−29%) |
 | Screenshots sent to the AI | 7 | **1** |
@@ -92,7 +92,7 @@ Same Notepad task (open, screenshot, type, keys, read back, close), average of 3
 | Window screenshot | 165 ms | **53 ms** |
 
 > The biggest win isn't in this table. Fewer images and fewer turns mean **the AI itself answers faster**, and that's
-> where most of an agent's time goes. Reproduce it: `desktop-control.exe bench bench\notepad.json`.
+> where most of an agent's time goes. Reproduce it: `claudive.exe bench bench\notepad.json`.
 
 Same flow as **one `run_script`** instead of 11 single calls (0.3.0 measurement, `bench\RESULTS.md`): **2 model turns instead of 11**, about 1.9 s of server time (-18%), and 371 instead of 3,737 characters of text returned to the AI (-90%).
 
@@ -105,14 +105,14 @@ what it is doing, and you can talk to it while it works.
 
 <img src="docs/live-panel.png" alt="The live assistant's panel: what it heard, what it says, its state, and buttons for microphone, speaker, pause and stop" width="720">
 
-- 🗣️ **Say more at any time.** Add something, correct it, ask a question or change your mind: hold the talk key and speak, or send a line with `desktop-control.exe live say "…"` from another terminal (if you allow that in `config.json`). It reaches the *same* task, and your terminal session gets one result that covers everything.
+- 🗣️ **Say more at any time.** Add something, correct it, ask a question or change your mind: hold the talk key and speak, or send a line with `claudive.exe live say "…"` from another terminal (if you allow that in `config.json`). It reaches the *same* task, and your terminal session gets one result that covers everything.
 - 🖱️ **Your mouse stays yours.** Buttons and fields that support it are pressed through UI Automation, and a separate [AI pointer](#%EF%B8%8F-stay-informed) shows where the AI works and on what. Where only a real click works, it says so.
 - ⏹️ **Stop is local.** Esc, Ctrl+Alt+Esc or the Stop button work without the AI or the network, and everything asked before the stop is void.
 - 🔊 **Speech stays on your PC.** It speaks with the voices built into Windows and listens with Windows' offline recogniser (English), only while you hold the talk key or have switched the microphone on. Nothing speaks or listens until you allow it.
 - 🔐 **One AI at a time.** Several Claude Code terminals share one engine; only one can use the desktop at any moment.
 - 💳 **Your Claude plan, no API key.** It refuses to run on API billing and stops when the plan is used up.
 
-It needs Claude Code and Node 18+. **How to switch it on, settings, privacy and limits: [docs/LIVE.md](docs/LIVE.md).**
+It needs Claude Code. **How to switch it on, settings, privacy and limits: [docs/LIVE.md](docs/LIVE.md).**
 
 > **Not proven yet:** speaking to it with a real microphone (additions, corrections and stops were tested by text, the recogniser with synthetic
 > voices), hands-free listening, mixed-DPI and multi-monitor setups. The ordinary tools don't depend on any of this.
@@ -172,7 +172,7 @@ It needs Claude Code and Node 18+. **How to switch it on, settings, privacy and 
 ### 🔌 Protocol & tooling
 - **MCP 2026-07-28** (stateless `server/discover`, per-request versions, cache hints) **plus** the classic handshake (2025-11-25, 2025-06-18, 2025-03-26).
 - **Structured output** (`outputSchema` and `structuredContent`) for the data tools, and **tool annotations** (read-only hints).
-- **Built-in benchmark** (`desktop-control.exe bench`) to measure speed and token cost on your own machine.
+- **Built-in benchmark** (`claudive.exe bench`) to measure speed and token cost on your own machine.
 - **Configurable**: accent colour, indicator text and an allowed-apps list in a simple `config.json`.
 
 ### 🧾 Tool reference
@@ -215,8 +215,8 @@ An AI driving your real desktop must be easy to stop and impossible to misuse qu
 
 ## ⚡ Quick start
 
-1. **Download** from the [latest release](https://github.com/GamingBlazer/computer-use-rust/releases/latest), or build it from source ([BUILD.md](BUILD.md)).
-2. **Install**: put `desktop-control.exe` in a permanent folder, e.g. `C:\Tools\computer-use\` (step-by-step guide below).
+1. **Download** from the [latest release](https://github.com/GamingBlazer/ClauDive/releases/latest), or build it from source ([BUILD.md](BUILD.md)).
+2. **Install**: put `claudive.exe` in a permanent folder, e.g. `C:\Tools\claudive\` (step-by-step guide below).
 3. **Connect it** to your AI client (below).
 4. Ask: *"Open Notepad and write a haiku about Rust."* Then watch the indicator. Press **Esc** any time to stop.
 
@@ -224,27 +224,27 @@ No installer, no runtime, no admin rights needed.
 
 ### 📦 Installation guide
 
-Download from the [latest release](https://github.com/GamingBlazer/computer-use-rust/releases/latest) in either form; both contain the same program.
+Download from the [latest release](https://github.com/GamingBlazer/ClauDive/releases/latest) in either form; both contain the same program.
 
 **Method 1: the `.exe`**
 
-1. Download `desktop-control.exe`.
+1. Download `claudive.exe`.
 2. Right-click it → **Properties** → tick **Unblock** → **OK**.
-3. Move it to a permanent folder, e.g. `C:\Tools\computer-use\`.
+3. Move it to a permanent folder, e.g. `C:\Tools\claudive\`.
 
 **Method 2: the `.zip`**
 
-1. Download `computer-use-rust-<version>-windows-x64.zip`.
+1. Download `claudive-<version>-windows-x64.zip`.
 2. Right-click it → **Properties** → tick **Unblock** → **OK** (do this before extracting).
-3. Right-click → **Extract All…** and choose a permanent folder, e.g. `C:\Tools\computer-use\`.
-   From a terminal: `tar -xf computer-use-rust-<version>-windows-x64.zip -C C:\Tools\computer-use`
-4. The folder now holds `desktop-control.exe`, `INSTALL.txt`, `config.example.json`, this README, the license, and `docs` and `host` for the optional live assistant.
+3. Right-click → **Extract All…** and choose a permanent folder, e.g. `C:\Tools\claudive\`.
+   From a terminal: `tar -xf claudive-<version>-windows-x64.zip -C C:\Tools\claudive`
+4. The folder now holds `claudive.exe`, `INSTALL.txt`, `config.example.json`, this README, the license, and `docs`.
 
-Then **connect it** to your AI client (next section), using the full path, e.g. `C:\Tools\computer-use\desktop-control.exe`.
+Then **connect it** to your AI client (next section), using the full path, e.g. `C:\Tools\claudive\claudive.exe`.
 
 - **Check the download** *(optional)*: `Get-FileHash <file>` in PowerShell must match `SHA256SUMS.txt` on the release page.
 - **Optional settings**: copy `config.example.json` to `config.json` next to the exe (see Configuration below).
-- **Update**: disconnect the server in your AI client, replace `desktop-control.exe`, then reconnect (in Claude Code, `/mcp`).
+- **Update**: disconnect the server in your AI client, replace `claudive.exe`, then reconnect (in Claude Code, `/mcp`).
 - **Uninstall**: remove the server from your AI client and delete the folder. Nothing else is installed.
 
 ### 🔌 Connect your AI client
@@ -255,14 +255,14 @@ Tested daily with **Claude Code**. Every other MCP client uses the same standard
 <summary><b>Claude Code</b></summary>
 
 ```powershell
-claude mcp add --scope user computer-use -- "C:\Tools\computer-use\desktop-control.exe"
+claude mcp add --scope user claudive -- "C:\Tools\claudive\claudive.exe"
 ```
 
 To get the ✓ banner and return-to-editor even when the AI forgets to call `finish`, and so that your turn ending can lift an Esc stop (together with your own next key press or click), add a Stop hook to
 `%USERPROFILE%\.claude\settings.json`. `turn-ended` touches a file next to the program and exits at once:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "\"C:\\Tools\\computer-use\\desktop-control.exe\" turn-ended" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "\"C:\\Tools\\claudive\\claudive.exe\" turn-ended" } ] } ] } }
 ```
 </details>
 
@@ -272,8 +272,8 @@ To get the ✓ banner and return-to-editor even when the AI forgets to call `fin
 `%USERPROFILE%\.codex\config.toml`
 
 ```toml
-[mcp_servers.computer-use]
-command = 'C:\Tools\computer-use\desktop-control.exe'
+[mcp_servers.claudive]
+command = 'C:\Tools\claudive\claudive.exe'
 ```
 </details>
 
@@ -283,7 +283,7 @@ command = 'C:\Tools\computer-use\desktop-control.exe'
 `%USERPROFILE%\.gemini\settings.json`
 
 ```json
-{ "mcpServers": { "computer-use": { "command": "C:\\Tools\\computer-use\\desktop-control.exe" } } }
+{ "mcpServers": { "claudive": { "command": "C:\\Tools\\claudive\\claudive.exe" } } }
 ```
 </details>
 
@@ -293,17 +293,17 @@ command = 'C:\Tools\computer-use\desktop-control.exe'
 `.vscode/mcp.json`
 
 ```json
-{ "servers": { "computer-use": { "type": "stdio", "command": "C:\\Tools\\computer-use\\desktop-control.exe" } } }
+{ "servers": { "claudive": { "type": "stdio", "command": "C:\\Tools\\claudive\\claudive.exe" } } }
 ```
 </details>
 
 <details>
 <summary><b>Cursor · Windsurf · Claude Desktop · others</b></summary>
 
-Add a stdio server named `computer-use` whose command is the path to `desktop-control.exe`, e.g. in Cursor's `~/.cursor/mcp.json`:
+Add a stdio server named `claudive` whose command is the path to `claudive.exe`, e.g. in Cursor's `~/.cursor/mcp.json`:
 
 ```json
-{ "mcpServers": { "computer-use": { "command": "C:\\Tools\\computer-use\\desktop-control.exe" } } }
+{ "mcpServers": { "claudive": { "command": "C:\\Tools\\claudive\\claudive.exe" } } }
 ```
 </details>
 
@@ -313,7 +313,7 @@ Add a stdio server named `computer-use` whose command is the path to `desktop-co
 
 ```mermaid
 flowchart LR
-  A[Your AI client] -- MCP over stdio --> S[desktop-control.exe]
+  A[Your AI client] -- MCP over stdio --> S[claudive.exe]
   S --> G[Safety guards]
   G --> U[UI Automation]
   G --> C[Windows.Graphics.Capture]
@@ -357,7 +357,7 @@ An empty `allowed` list means any app except the built-in blocked ones.
 
 **Can I keep using my PC while it works?** It's best to let it work, since there's one mouse and one keyboard. The live assistant leaves your mouse alone wherever an app allows it. For classic Win32 apps, opt-in **background input** works without touching your cursor.
 
-**What can't it do?** The UAC secure desktop is off-limits by Windows design. DRM-protected video renders black in screenshots. Games with anti-cheat may ignore simulated input, and Computer Use (Rust) won't try to get around them.
+**What can't it do?** The UAC secure desktop is off-limits by Windows design. DRM-protected video renders black in screenshots. Games with anti-cheat may ignore simulated input, and ClauDive won't try to get around them.
 
 **macOS / Linux?** Windows-only, deliberately: going deep on one OS is what makes it this fast.
 
@@ -365,14 +365,14 @@ An empty `allowed` list means any app except the built-in blocked ones.
 
 ## 🗺️ Roadmap
 
-- [ ] Rename to `computer-use.exe`, signed releases
+- [ ] Signed releases
 - [ ] Optional admin helper (UAC-approved, per task)
 - [x] One AI at a time when several sessions share one PC (with the live assistant switched on)
 - [ ] Live assistant: more languages, hands-free listening, other AI clients
 - [ ] Demo videos and a one-line installer
 - [ ] More script-mode helpers and ready-made recipes
 
-Have an idea? [Open an issue](https://github.com/GamingBlazer/computer-use-rust/issues). Feature requests are welcome.
+Have an idea? [Open an issue](https://github.com/GamingBlazer/ClauDive/issues). Feature requests are welcome.
 
 ## 🤝 Contributing
 
@@ -387,10 +387,10 @@ Bug reports with the app name, Windows version and the tool call that failed hel
 
 ## ⭐ Like it? Star it!
 
-If Computer Use (Rust) made your AI more useful, **[give it a star](https://github.com/GamingBlazer/computer-use-rust/stargazers)**.
+If ClauDive made your AI more useful, **[give it a star](https://github.com/GamingBlazer/ClauDive/stargazers)**.
 It takes one click, helps other people discover the project and keeps development going. Thank you! 🙏
 
-[![Star History Chart](https://api.star-history.com/svg?repos=GamingBlazer/computer-use-rust&type=Date)](https://star-history.com/#GamingBlazer/computer-use-rust&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=GamingBlazer/ClauDive&type=Date)](https://star-history.com/#GamingBlazer/ClauDive&Date)
 
 </div>
 

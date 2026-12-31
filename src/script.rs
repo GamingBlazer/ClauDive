@@ -71,7 +71,7 @@ fn with<T>(f: impl FnOnce(&mut Ctx) -> T) -> T {
 /// Errors that end the run: the stop, the cancellation, and the user having taken over (it can only be ended by the
 /// agent asking the user and looking again outside the script).
 fn is_stop(e: &str) -> bool {
-    e.starts_with("Computer Use was stopped") || e.contains("screen corner to stop") || e == guards::CANCELLED || e.contains(guards::TAKEOVER_MESSAGE)
+    e.starts_with("ClauDive was stopped") || e.contains("screen corner to stop") || e == guards::CANCELLED || e.contains(guards::TAKEOVER_MESSAGE)
 }
 
 /// Remember a terminal error so that a script cannot go on after catching it.

@@ -130,7 +130,7 @@ fn visible_root(console: HWND) -> Option<HWND> {
     (unsafe { IsWindowVisible(w).as_bool() } && w != console || win::class_name(console) == "ConsoleWindowClass" && unsafe { IsWindowVisible(console).as_bool() }).then_some(w)
 }
 
-/// Layer 2 through a helper process: `desktop-control.exe --console-owner pid,pid,...` attaches to
+/// Layer 2 through a helper process: `claudive.exe --console-owner pid,pid,...` attaches to
 /// the console of the first pid that has one and prints the terminal window's handle.
 fn console_window_by_attach(chain: &[(u32, String)]) -> Option<HWND> {
     if chain.is_empty() {
@@ -193,7 +193,7 @@ fn find(client: u64, from: u32) -> Hosts {
     let chain = win::ancestor_chain_of(from);
     // debug builds only: pretend no AI app could be found (tests of the fallback and of the warning)
     #[cfg(debug_assertions)]
-    let chain = if std::env::var_os("DC_TEST_NO_HOST").is_some() { Vec::new() } else { chain };
+    let chain = if std::env::var_os("CLAUDIVE_TEST_NO_HOST").is_some() { Vec::new() } else { chain };
     let home_app = configured_app();
     // layer 1: the first ancestor with a normal window
     let layer1 = chain.iter().find(|(pid, _)| !windows_of(*pid).is_empty()).cloned();

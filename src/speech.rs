@@ -1,4 +1,4 @@
-//! `desktop-control.exe --speak`: speech with the voices Windows already has (SAPI 5), as a small process of its own so
+//! `claudive.exe --speak`: speech with the voices Windows already has (SAPI 5), as a small process of its own so
 //! that the engine never waits for audio. One JSON object per line:
 //!   in:  {"op":"config","voice":"zira","rate":1.1,"volume":90}  {"op":"say","id":1,"text":"..."}  {"op":"stop"}  {"op":"voices"}
 //!   out: {"ev":"start","id":1,"ms":80}  {"ev":"end","id":1,"cancelled":false}  {"ev":"voices","names":[...]}

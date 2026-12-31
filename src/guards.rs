@@ -10,7 +10,7 @@ use windows::Win32::Foundation::HWND;
 use crate::sync::Mutex;
 use crate::{hooks, input, win};
 
-pub const STOP_MESSAGE: &str = "Computer Use was stopped by the user (Escape, the Stop button or a spoken stop). Stop your work now: call \
+pub const STOP_MESSAGE: &str = "ClauDive was stopped by the user (Escape, the Stop button or a spoken stop). Stop your work now: call \
     finish, tell the user why you stopped, and wait for the user. Do not call any screen tool again until the user tells you to \
     continue";
 
@@ -456,10 +456,10 @@ fn embedded_protected_rects(top: HWND, top_pid: u32, by_pid: &mut std::collectio
     (walk.out, walk.cut)
 }
 
-/// Children looked at per top-level window (a debug build can lower it with `DC_TEST_CHILD_LIMIT`).
+/// Children looked at per top-level window (a debug build can lower it with `CLAUDIVE_TEST_CHILD_LIMIT`).
 fn child_walk_limit() -> usize {
     #[cfg(debug_assertions)]
-    if let Some(n) = std::env::var("DC_TEST_CHILD_LIMIT").ok().and_then(|v| v.parse::<usize>().ok()) {
+    if let Some(n) = std::env::var("CLAUDIVE_TEST_CHILD_LIMIT").ok().and_then(|v| v.parse::<usize>().ok()) {
         return n;
     }
     CHILD_WALK_PER_WINDOW

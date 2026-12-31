@@ -112,7 +112,7 @@ pub fn wait_with<T>(target: Option<Target>, o: Opts, pixels: bool, mut probe: im
             sig.0 = prev.0; // no frame to look at right now: no news
         }
         if sig != prev {
-            if std::env::var_os("DC_TRACE").is_some() {
+            if std::env::var_os("CLAUDIVE_TRACE").is_some() {
                 eprintln!("settle: change at {} ms (picture {} fg {} title {} rect {})", (now - start).as_millis(), prev.0 != sig.0, prev.1 != sig.1, prev.2 != sig.2, prev.3 != sig.3);
             }
             prev = sig;

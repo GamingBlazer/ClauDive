@@ -250,11 +250,18 @@ pub fn may_take(who: &str, held: Option<&str>, active: bool) -> bool {
     }
 }
 
-/// Is an engine of an older build (one per session, no ownership) working on the desktop right now? Its indicator windows
-/// are mapped only while its task runs.
+/// Is an engine of an older build (one per session, no ownership) working on the desktop right now? From v0.4.0 on
+/// its indicator windows are mapped only while its task runs; v0.3.x keeps them mapped all the time, so an open session of
+/// that version counts as busy until it is closed or updated. The window classes keep their names from before ClauDive had
+/// its own on purpose: servers of that time are recognised here, and the two respect each other.
 fn older_engine_active() -> bool {
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible};
+    // debug builds only: processes whose windows do not count, comma separated (tests beside the user's own older servers)
+    #[cfg(debug_assertions)]
+    let ignored: Vec<u32> = std::env::var("CLAUDIVE_TEST_IGNORE_PIDS").unwrap_or_default().split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    #[cfg(not(debug_assertions))]
+    let ignored: [u32; 0] = [];
     [w!("ClaudeDesktopControlOverlay"), w!("ClaudeDesktopControlPanel")].iter().any(|class| {
         let mut after = None;
         unsafe {
@@ -262,7 +269,8 @@ fn older_engine_active() -> bool {
                 if h.0.is_null() {
                     break;
                 }
-                if crate::win::pid_of(h) != std::process::id() && IsWindowVisible(h).as_bool() {
+                let pid = crate::win::pid_of(h);
+                if pid != std::process::id() && !ignored.contains(&pid) && IsWindowVisible(h).as_bool() {
                     return true;
                 }
                 after = Some(h);
@@ -315,7 +323,7 @@ pub fn admit(client: &Arc<Client>, tool: &str, params: &Value) -> Result<(), Str
         if changed {
             with(|s| s.owner = None);
         }
-        return Err("an older Computer-Use server of another session is using the desktop, so nothing was done. Try again when it has finished".into());
+        return Err("an older version of this server in another session is using the desktop, so nothing was done. Try again when it has finished".into());
     }
     if changed {
         took(who == LIVE, client.id);
@@ -497,16 +505,21 @@ pub fn cancel_task(key: &str) -> bool {
     true
 }
 
+/// Starts the live assistant (`--live-host`), when config.json asks for it with `live.assistant`.
 fn start_host() -> Result<(), String> {
     if with(|s| s.host_started.is_some_and(|t| t.elapsed() < Duration::from_secs(15))) {
         return Ok(()); // on its way
     }
-    let cmd: Vec<String> = setting("host").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-    let (exe, args) = cmd.split_first().ok_or("live.host is not set in config.json")?;
+    if !setting("assistant").and_then(Value::as_bool).unwrap_or(false) {
+        return Err("live.assistant is not switched on in config.json".into());
+    }
+    if crate::live::claude::find().is_none() {
+        return Err("Claude Code was not found; CLAUDIVE_LIVE_CLAUDE can name its claude.exe".into());
+    }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let (key, exec_key) = (crate::ipc::random_token(), crate::ipc::random_token());
-    let mut c = std::process::Command::new(exe);
-    c.args(args).env("DC_LIVE_HOST_KEY", &key).env("DC_LIVE_EXEC_KEY", &exec_key).env("DC_LIVE_ENGINE", &me);
+    let mut c = std::process::Command::new(&me);
+    c.arg("--live-host").env("CLAUDIVE_LIVE_HOST_KEY", &key).env("CLAUDIVE_LIVE_EXEC_KEY", &exec_key).env("CLAUDIVE_LIVE_ENGINE", &me);
     if let Some(d) = me.parent() {
         c.current_dir(d);
     }
@@ -852,7 +865,7 @@ pub fn run(registry: crate::tools::Registry) -> i32 {
 }
 
 fn housekeeping() {
-    let linger = Duration::from_secs(std::env::var("DC_LIVE_LINGER").ok().and_then(|v| v.parse().ok()).unwrap_or(120));
+    let linger = Duration::from_secs(std::env::var("CLAUDIVE_LIVE_LINGER").ok().and_then(|v| v.parse().ok()).unwrap_or(120));
     let mut beat = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(1));
