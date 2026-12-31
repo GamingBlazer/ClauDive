@@ -24,6 +24,7 @@ const SUITES: &[Suite] = &[
     ("protocol", protocol::protocol, "MCP over stdio: both protocol versions, cancelling, progress"),
     ("style", protocol::style, "colour and name of the connected client"),
     ("broker", live::broker, "the shared engine: several clients, direct stop, disconnects, live tasks"),
+    ("boxguard", live::box_guard, "the task box takes nothing from other programs"),
     ("look", desktop::look, "pictures of the indicator and the pointer halo over a white window"),
     ("match", desktop::matching, "windows found by name"),
     ("notepad", desktop::notepad, "a whole small task in Notepad"),
@@ -42,6 +43,7 @@ const SUITES: &[Suite] = &[
 /// These start real Claude sessions with the user's plan, so they only run when named.
 const WITH_CLAUDE: &[Suite] = &[
     ("live", live::assistant, "the live assistant: task addition correction question early stop unread pause followup redirect"),
+    ("box", live::task_box, "tasks typed into ClauDive's own box: task question addition stop (needs the debug build)"),
     ("parent", live::parent, "an ordinary Claude Code session hands a task over"),
     ("measure", live::measure, "delays, memory and CPU of the live assistant"),
 ];

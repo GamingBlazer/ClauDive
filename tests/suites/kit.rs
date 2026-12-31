@@ -540,6 +540,39 @@ pub fn send(w: Hwnd, msg: u32, wp: usize, lp: isize) -> isize {
     unsafe { SendMessageW(h(w), msg, Some(WPARAM(wp)), Some(LPARAM(lp))) }.0
 }
 
+/// A window message as another program posts it.
+pub fn post(w: Hwnd, msg: u32, wp: usize) {
+    let _ = unsafe { PostMessageW(Some(h(w)), msg, WPARAM(wp), LPARAM(0)) };
+}
+
+pub fn window_text(w: Hwnd) -> String {
+    let mut b = vec![0u16; 8192];
+    let n = send(w, 0x0D, b.len(), b.as_mut_ptr() as isize); // WM_GETTEXT
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+
+pub fn set_text_of(w: Hwnd, text: &str) {
+    let t: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    send(w, 0x0C, 0, t.as_ptr() as isize);
+}
+
+/// Keys as a program injects them (SendInput).
+pub fn type_injected(text: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    for c in text.encode_utf16() {
+        for up in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            let i = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: c, dwFlags: KEYEVENTF_UNICODE | up, ..Default::default() } } };
+            unsafe { SendInput(&[i], std::mem::size_of::<INPUT>() as i32) };
+        }
+    }
+}
+
+/// Runs `f` and gives the user their clipboard back.
+pub fn clip_guarded(f: impl FnOnce()) {
+    let _user = ClipGuard::new();
+    f();
+}
+
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };

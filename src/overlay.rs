@@ -495,6 +495,29 @@ impl Painter<'_> {
     }
 }
 
+/// Draws on an ordinary window: `r` is the part of `dc` to fill with `back` and paint on, in DIPs from its top left.
+pub(crate) fn paint_dc(dc: HDC, r: RECT, scale: f32, back: &str, paint: impl FnOnce(&Painter)) {
+    thread_local!(static GFX: Option<Gfx> = Gfx::new().ok());
+    let props = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        ..Default::default()
+    };
+    GFX.with(|gfx| unsafe {
+        let Some(gfx) = gfx else { return };
+        let Ok(rt) = gfx.d2d.CreateDCRenderTarget(&props) else { return };
+        if rt.BindDC(dc, &r).is_err() {
+            return;
+        }
+        rt.SetDpi(96.0 * scale, 96.0 * scale);
+        rt.BeginDraw();
+        rt.Clear(Some(&color(back, 1.0)));
+        rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        paint(&Painter { gfx, rt: &rt });
+        let _ = rt.EndDraw(None, None);
+    });
+}
+
 /// Milliseconds since then, as the animations count them.
 pub(crate) fn millis(since: Instant) -> f32 {
     since.elapsed().as_secs_f32() * 1000.0 / slow() as f32

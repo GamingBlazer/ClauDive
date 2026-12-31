@@ -27,6 +27,7 @@ mod panel;
 mod pointer;
 mod script;
 mod session;
+mod app;
 mod sync;
 mod settle;
 mod speech;
@@ -109,6 +110,9 @@ fn main() {
         // WinRT (capture) and COM (UI Automation, shell) on this thread.
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         let _ = windows::Win32::Media::timeBeginPeriod(1); // even 8 ms glide steps
+    }
+    if args.get(1).map(String::as_str) == Some("app") {
+        std::process::exit(app::run(args.iter().any(|a| a == "--detached")));
     }
     let engine = args.get(1).map(String::as_str) == Some("--engine");
     if !engine {

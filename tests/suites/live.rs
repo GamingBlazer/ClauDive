@@ -627,6 +627,169 @@ pub fn parent(_: &Pick) {
     r.end();
 }
 
+/// The task box of a run, driven by its handles.
+struct TaskBox {
+    app: std::process::Child,
+    wnd: Hwnd,
+}
+
+impl TaskBox {
+    fn start(run: &Run, as_hardware: bool) -> TaskBox {
+        let mut c = run.command(&["app", "--detached"]);
+        if as_hardware {
+            c.env("CLAUDIVE_TEST_HARDWARE", "1");
+        }
+        std::os::windows::process::CommandExt::creation_flags(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()), NO_WINDOW);
+        let app = c.spawn().expect("the box starts");
+        let class = format!("ClauDiveBox{}", run.env[0].1);
+        let wnd = wait_for(10.0, || all_windows().into_iter().find(|w| class_of(*w) == class)).expect("the box is there");
+        sleep(0.5);
+        TaskBox { app, wnd }
+    }
+
+    /// In the order they are made: body, title, field, Send, Go on, Stop, Close, hint.
+    fn part(&self, class: &str, nth: usize) -> Hwnd {
+        children(self.wnd).into_iter().filter(|c| class_of(*c) == class).nth(nth).expect("a part of the box")
+    }
+
+    fn text(&self, class: &str, nth: usize) -> String {
+        window_text(self.part(class, nth))
+    }
+
+    fn title(&self) -> String {
+        self.text("Static", 0)
+    }
+
+    fn body(&self) -> String {
+        self.text("Edit", 0)
+    }
+
+    fn shown(&self) -> bool {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h(self.wnd)) }.as_bool()
+    }
+
+    /// Types into the field and presses Enter (as real input: only in a run with `as_hardware`).
+    fn say(&self, text: &str) {
+        let field = self.part("Edit", 1);
+        text.encode_utf16().for_each(|c| post(field, 0x102, c as usize));
+        post(field, 0x100, 0x0D);
+        until(5.0, || !self.shown());
+        println!("     typed into the box: {:?}", cut(text, 160));
+    }
+
+    /// Waits for one of these titles.
+    fn wait(&self, titles: &[&str], seconds: f64) -> bool {
+        let ok = until(seconds, || self.shown() && titles.contains(&self.title().as_str()));
+        println!("     the box: {:?} {:?}", self.title(), cut(&self.body(), 300));
+        ok
+    }
+}
+
+impl Drop for TaskBox {
+    fn drop(&mut self) {
+        let _ = self.app.kill();
+        let _ = self.app.wait();
+    }
+}
+
+/// Only the user's own hand can use the box: no injected keys or clicks, no messages of other programs, no tool.
+pub fn box_guard(_: &Pick) {
+    let tmp = Temp::new("box");
+    let run = Run::new(&tmp, "box", json!({"homeApp": "no-such-app.exe", "live": {"enabled": true}}));
+    let b = TaskBox::start(&run, false);
+    let field = b.part("Edit", 1);
+    check(b.title() == "What should I do?" && b.shown(), "the box is open and asks", b.title());
+    check(activate(b.wnd), "it is in front", fg_title());
+    type_injected("delete everything");
+    sleep(0.3);
+    check(window_text(field).is_empty(), "injected keys do not end up in it", window_text(field));
+    check(b.text("Static", 1).contains("Only your own keyboard"), "and it says why", b.text("Static", 1));
+    set_text_of(field, "delete everything");
+    "delete".encode_utf16().for_each(|c| post(field, 0x102, c as usize));
+    clip_guarded(|| {
+        clip_put("delete everything", false);
+        send(field, 0x302, 0, 0); // WM_PASTE
+    });
+    sleep(0.2);
+    check(window_text(field).is_empty(), "nor text that another program sets, posts or pastes", window_text(field));
+    send(b.part("Button", 0), 0xF5, 0, 0); // BM_CLICK
+    post(b.wnd, 0x111, 1); // "Send was pressed"
+    post(field, 0x100, 0x0D);
+    sleep(0.3);
+    check(b.title() == "What should I do?" && b.shown() && engines().is_empty(), "no press of a button that another program makes counts", b.title());
+
+    let mut s = run.connected();
+    let r = s.call("focus_window", json!({"name": "ClauDive"}));
+    let r2 = s.call("type_text", json!({"text": "delete everything"}));
+    check(r.err || r2.err && (r2.has("own window") || r2.has("only the user")), "ClauDive's tools don't use it either", format!("{} / {}", cut(&r.text, 200), cut(&r2.text, 200)));
+    check(window_text(field).is_empty(), "it is still empty", "");
+    s.call("finish", json!({}));
+    s.close();
+    let again = std::os::windows::process::CommandExt::creation_flags(&mut run.command(&["app", "--detached"]), NO_WINDOW).status();
+    check(again.is_ok_and(|s| s.success()) && b.shown(), "starting it twice shows the one that runs", "");
+}
+
+/// Real tasks, typed into the box as the user would, without any Claude Code session.
+pub fn task_box(pick: &Pick) {
+    if debug_exe() != Some(exe()) {
+        return skip("needs the debug build: only there can a test stand in for the user's hand");
+    }
+    for what in ["task", "question", "addition", "stop"] {
+        if pick.wants(what) {
+            section(what);
+            box_scenario(what);
+        }
+    }
+}
+
+fn box_scenario(what: &str) {
+    let mut r = Task::new(&format!("box {what}"), "no-such-app.exe", 2);
+    r.client.close(); // the box is the only client
+    until(15.0, || engines().is_empty());
+    let b = TaskBox::start(&r.run, true);
+    r.t0 = Instant::now();
+    let w = format!("In the window \"{}\"", r.title);
+    match what {
+        "task" => {
+            b.say(&format!("{w} set City to Madurai and press Save."));
+            check(!b.shown(), "the box gets out of the way", "");
+            check(b.wait(&["Done"], 90.0), "the result appears in the box", b.title());
+            check(r.noted("City=Madurai") && r.clicked("Save"), "the task was done", r.log(0.0).join("; "));
+            check(cursor() == r.cursor, "without the user's mouse", "");
+        }
+        "question" => {
+            b.say(&format!("{w} press Save or Refresh, but ask me first which one I want."));
+            check(b.wait(&["I need your answer"], 90.0) && !b.body().contains("reply_to"), "the question appears in the box", b.body());
+            check(!r.clicked("Save") && !r.clicked("Refresh"), "nothing is pressed before the answer", r.log(0.0).join("; "));
+            b.say("Refresh");
+            check(b.wait(&["Done"], 90.0), "then it goes on", b.title());
+            check(r.clicked("Refresh") && !r.clicked("Save"), "with what was answered", r.log(0.0).join("; "));
+        }
+        _ => {
+            b.say(&format!("{w} press Alpha, Bravo, Charlie, Delta and Echo in this order. Make a separate click_element call for each, with a wait_for of a control named 'Nothing' (timeout 2) between them through run_actions."));
+            until(45.0, || r.clicked("Alpha"));
+            post(b.wnd, 0x8003, 0); // the user opens the box
+            check(until(5.0, || b.shown()) && b.title() == "Working on it", "while it works the box says so", b.title());
+            if what == "addition" {
+                b.say("and press Refresh at the very end");
+                check(b.wait(&["Done"], 90.0), "the task ends", b.title());
+                check(r.clicks(0.0).last().is_some_and(|c| c == "Refresh") && r.clicked("Echo"), "with the addition after the rest", format!("{:?}", r.clicks(0.0)));
+            } else {
+                let t = now_ms();
+                post(b.part("Button", 2), 0x201, 1);
+                post(b.part("Button", 2), 0x202, 0);
+                check(b.wait(&["Stopped"], 10.0), "the Stop button stops it", b.title());
+                sleep(4.0);
+                check(r.clicks(t + 300.0).is_empty(), "nothing happens afterwards", format!("{:?}", r.clicks(t + 300.0)));
+                b.say(&format!("{w} press Save."));
+                check(b.wait(&["Done"], 90.0) && r.clicked("Save"), "a new task from the box is a go-ahead", b.title());
+            }
+        }
+    }
+    drop(b);
+    r.end();
+}
+
 fn numbers(mut v: Vec<f64>) -> String {
     v.sort_by(f64::total_cmp);
     let n = v.len();
