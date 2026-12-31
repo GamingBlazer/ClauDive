@@ -354,7 +354,7 @@ fn typing(lab: &Lab) {
     let seq = clip_seq();
     let r = write(&mut s, "hunter2-password-xyz");
     check(!r.err && r.has("password field"), "a password field is typed as keystrokes", &r.text);
-    check(until(3.0, || pw.text() == "hunter2-password-xyz"), "...and it arrived", "");
+    check(until(3.0, || pw.password() == "hunter2-password-xyz"), "...and it arrived", "");
     check(clip_seq() == seq, "...without touching the clipboard", "");
 
     t.front();

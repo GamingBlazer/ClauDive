@@ -153,6 +153,12 @@ fn spawn(program: &str, args: &[&str]) {
     let _ = Command::new(program).args(args).stdin(Stdio::null()).spawn().map_err(|e| println!("     {program}: {e}"));
 }
 
+/// Without our own input and output: with those, conhost would draw into them and open no window.
+fn spawn_free(program: &str, args: &[&str]) {
+    let args: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
+    unsafe { windows::Win32::UI::Shell::ShellExecuteW(None, None, &windows::core::HSTRING::from(program), &windows::core::HSTRING::from(args.join(" ")), None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };
+}
+
 /// Keeps the window in front until the client in it has started its work, then waits for the result.
 fn result(w: Hwnd, out: &Path, seconds: f64) -> Value {
     for _ in 0..25 {
@@ -171,7 +177,7 @@ fn launch(how: &str, kind: &str, out: &Path, title: &str, server: &Path) -> Opti
     let (me, out, server) = (me.to_string_lossy(), out.to_string_lossy(), server.to_string_lossy());
     match how {
         "wt" => spawn("wt.exe", &["-w", "new", "new-tab", "--title", title, "--suppressApplicationTitle", "--", &me, "--client", kind, &out, title, &server]),
-        "conhost" => spawn("conhost.exe", &[&me, "--client", kind, &out, title, &server, "settitle"]),
+        "conhost" => spawn_free("conhost.exe", &[&me, "--client", kind, &out, title, &server, "settitle"]),
         _ => {
             let _ = Command::new(&*me).args(["--client", kind, &out, title, &server, "window"]).stdin(Stdio::null()).creation_flags(NO_WINDOW).spawn();
         }

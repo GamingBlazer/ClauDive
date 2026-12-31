@@ -62,6 +62,7 @@ pub fn matching(_: &Pick) {
 
 /// A whole small task with an old client: open, look, write, read, keys, click, finish.
 pub fn notepad(_: &Pick) {
+    let _home = Home::open();
     let scope = Notepad::new();
     let mut s = legacy_client(&exe(), "e2e", &[]);
     let r = s.call("list_apps", json!({"query": "notepad"}));
@@ -132,13 +133,34 @@ pub fn background(_: &Pick) {
     check(r.err && r.has("window-scoped"), "without a window view it is refused", &r.text);
 }
 
+/// A window of this process stands for the AI app's: the server looks for that among the processes above it. Without one, in a run from a
+/// background job, it would take the window in front for it, and that is the one under test.
+struct Home {
+    hwnd: Hwnd,
+    ui: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Home {
+    fn open() -> Home {
+        let args = ["box", "DC-HOME", "", "1100", "80"].map(String::from);
+        let ui = Some(std::thread::spawn(move || crate::window::run(&args)));
+        Home { hwnd: wait_for(5.0, || find("DC-HOME")).expect("the home window"), ui }
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        post_close(self.hwnd);
+        let _ = self.ui.take().unwrap().join();
+    }
+}
+
 /// How a task ends: the user is brought back to the home window (a window of this process stands in for VS Code: the server
 /// takes the windows of the processes above it for its host), or its taskbar button flashes when switching would be rude.
 /// Banner and chime can't be observed from here; the server logs what it did.
 pub fn completion(pick: &Pick) {
-    let args = ["box", "DC-HOME", "", "1100", "80"].map(String::from);
-    let ui = std::thread::spawn(move || crate::window::run(&args));
-    let home = wait_for(5.0, || find("DC-HOME")).expect("the home window");
+    let own = Home::open();
+    let home = own.hwnd;
     let target = Window::open("box", "DC-TARGET", &["", "200", "200"]);
     let other = Window::open("box", "DC-OTHER", &["", "700", "500"]);
     let tmp = Temp::new("completion");
@@ -190,8 +212,6 @@ pub fn completion(pick: &Pick) {
         check(!ended(&s, "Finish").is_empty(), "the log says so", s.log().join(" | "));
     }
     s.close();
-    post_close(home);
-    let _ = ui.join();
 }
 
 // ---------- the Windows arrow ----------
@@ -274,6 +294,7 @@ pub fn arrow_stays(_: &Pick) {
     reload_arrow();
     check(arrow_pixels() == base, "control: reloading brings it back", arrow_pixels().to_string());
 
+    let _home = Home::open();
     let form = Window::open("painted", "DC OCR Test Form", &[]);
     let mut s = Server::start(&exe());
     s.call("screenshot", json!({"window": form.title}));
@@ -297,6 +318,7 @@ pub fn arrow_stays(_: &Pick) {
 
 /// Pictures to look at, in target\tmp\evidence: a white window over the whole monitor hides everything else.
 pub fn look(_: &Pick) {
+    let _home = Home::open();
     let _white = Window::open("cover", "DC Cover Form", &[]);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("evidence");
     std::fs::create_dir_all(&dir).unwrap();
@@ -317,7 +339,8 @@ pub fn look(_: &Pick) {
     for (name, env) in [("pointer-capturable", &[("CLAUDIVE_CAPTURABLE", "1")][..]), ("pointer-normal", &[])] {
         let mut s = Server::with(&exe(), &[], env);
         s.call("screenshot", json!({"window": "DC Cover Form"}));
-        s.call("click", json!({"x": 400, "y": 300, "observe": "none"}));
+        let r = s.call("click", json!({"x": 400, "y": 300, "observe": "none"}));
+        check(!r.err, "a click ran", &r.text);
         sleep(0.5);
         save(&mut s, name);
         s.call("finish", json!({"summary": "x"}));
@@ -327,6 +350,7 @@ pub fn look(_: &Pick) {
 /// Windows' "Hide pointer while typing" hides the pointer after key presses; during a task the server wakes it and puts it
 /// back to the exact point. With the wake switched off the pointer must be hidden, which shows that the test can see the bug.
 pub fn pointer(_: &Pick) {
+    let _home = Home::open();
     let mut vanish = 0i32;
     let _ = unsafe { SystemParametersInfoW(SYSTEM_PARAMETERS_INFO_ACTION(0x1020), 0, Some(&mut vanish as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
     if vanish == 0 {
@@ -394,6 +418,7 @@ impl Drop for Busy {
 /// Shortcuts inside run_script must behave like the same chord in a press_keys call. A chord released within 20 ms could reach
 /// a busy WinUI app as the plain key ("ctrl+a" typed an "a").
 pub fn keys(pick: &Pick) {
+    let _home = Home::open();
     // refuses to run when the AI's own window or a terminal is in front
     const GUARD: &str = "let w = active_window(); if w.contains(\"Claude\") || w.contains(\"Terminal\") || w.contains(\"PowerShell\") { throw \"wrong window: \" + w; } ";
     let scope = Notepad::new();
@@ -484,6 +509,7 @@ pub fn keys(pick: &Pick) {
 
 /// OCR, find, the click fallback and run_script.
 pub fn ocr(pick: &Pick) {
+    let _home = Home::open();
     const FORM: &str = "DC OCR Test Form";
     let tmp = Temp::new("ocr");
     let me = std::env::current_exe().unwrap();

@@ -645,6 +645,12 @@ impl Window {
         String::from_utf16_lossy(&b[..got])
     }
 
+    /// The text of a window of the kind password, which tells it itself.
+    pub fn password(&self) -> String {
+        let c: Vec<u16> = (0..).map(|i| send(self.hwnd, WM_APP, i, 0) as u16).take_while(|c| *c != 0).collect();
+        String::from_utf16_lossy(&c)
+    }
+
     pub fn set_text(&self, text: &str) {
         let t = HSTRING::from(text);
         send(self.edit(), WM_SETTEXT, 0, t.as_ptr() as isize);

@@ -69,7 +69,7 @@ They never touch other windows, stop when a wrong window is in front, refuse to 
 | `protocol` | MCP 2026-07-28 and legacy, cancelling, progress | `mcp_stdio_test.py` |
 | `style` | colour and name per client | `client_style_test.py` |
 | `broker` | the shared engine: one owner, direct stop, disconnects, live tasks with a stand-in | `live_broker_test.py` |
-| `look` | pictures of the indicator in `target\tmp\evidence`, to be looked at | `cursor_test.py`, `client_style_test.py` |
+| `look` | pictures of the indicator in `target\<target>\tmp\evidence`, to be looked at | `cursor_test.py`, `client_style_test.py` |
 | `match` | windows found by name | `match_test.py` |
 | `notepad` | a whole small task | `e2e_stdio.py` |
 | `background` | `background=true` | `background_test.py` |

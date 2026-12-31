@@ -216,6 +216,12 @@ unsafe extern "system" fn main_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 let _ = InvalidateRect(Some(w), None, true);
             }
         }
+        // Windows gives nobody else the text of a password field: one character at a time, 0 after the last
+        WM_APP if a.kind == "password" => {
+            let mut b = [0u16; 512];
+            let n = kit::send(a.parts.get()[0], WM_GETTEXT, 512, b.as_mut_ptr() as isize) as usize;
+            return LRESULT(b[..n].get(wp.0).copied().unwrap_or(0) as isize);
+        }
         WM_TIMER => kit::post_close(w.0 as isize),
         WM_DESTROY => PostQuitMessage(0),
         _ => return DefWindowProcW(w, msg, wp, lp),
