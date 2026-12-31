@@ -4,24 +4,31 @@
 //! user's instructions need no changes.
 
 mod actions;
+mod adapter;
 mod apps;
 mod background;
 mod bench;
+mod broker;
 mod capture;
 mod client;
+mod ear;
 mod finder;
 mod guards;
 mod home;
 mod hooks;
 mod input;
+mod ipc;
 mod mcp;
 mod observe;
 mod ocr;
 mod overlay;
+mod panel;
+mod pointer;
 mod script;
 mod session;
 mod sync;
 mod settle;
+mod speech;
 mod tools;
 mod uia;
 mod win;
@@ -44,7 +51,38 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("turn-ended") {
         // For a client's Stop hook: touch the turn-ended file next to this exe and leave at once. No hooks,
         // no indicator, no cursor scheme: just the file.
-        std::process::exit(session::touch_turn_ended());
+        let code = session::touch_turn_ended();
+        if broker::live_enabled() {
+            adapter::notify_turn_ended();
+        }
+        std::process::exit(code);
+    }
+    // The shared engine and its clients. Without `live.enabled` in config.json this exe behaves exactly as before: one plain
+    // stdio server per client.
+    match args.get(1).map(String::as_str) {
+        None if broker::live_enabled() => std::process::exit(adapter::run("mcp")),
+        Some("--speak") => {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            std::process::exit(speech::run());
+        }
+        Some("--listen") => {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            std::process::exit(ear::run());
+        }
+        Some("--adapter") => std::process::exit(adapter::run("mcp")),
+        Some("--bridge") => match args.get(2).map(String::as_str) {
+            Some(role @ ("host" | "executor")) => std::process::exit(adapter::run(role)),
+            _ => std::process::exit(2),
+        },
+        Some("live") => {
+            let params = args.get(3).map(|p| serde_json::from_str(p).unwrap_or_else(|_| serde_json::json!({"text": p}))).unwrap_or(serde_json::json!({}));
+            std::process::exit(adapter::once(args.get(2).map(String::as_str).unwrap_or("status"), params));
+        }
+        _ => {}
     }
     if args.get(1).map(String::as_str) == Some("--cursor-manager") {
         // the watchdog of older builds: a no-op that only reloads the cursor scheme
@@ -66,7 +104,10 @@ fn main() {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         let _ = windows::Win32::Media::timeBeginPeriod(1); // even 8 ms glide steps
     }
-    home::init();
+    let engine = args.get(1).map(String::as_str) == Some("--engine");
+    if !engine {
+        home::init(); // the engine looks at each client's parents instead
+    }
     if let Some(list) = config().pointer("/apps/allowed").and_then(|v| v.as_array()) {
         *guards::ALLOWED.lock().unwrap() = list.iter().filter_map(|v| v.as_str()).map(|s| s.to_lowercase()).collect();
     }
@@ -85,6 +126,10 @@ fn main() {
         let find = args.iter().position(|a| a == "--find").and_then(|i| args.get(i + 1)).map(String::as_str);
         std::process::exit(ocr::bench_file(path, repeat, find));
     }
+    if args.get(1).map(String::as_str) == Some("overlay-demo") {
+        overlay::demo();
+        return;
+    }
     let registry = tools::registry();
     if args.get(1).map(String::as_str) == Some("bench") {
         let Some(path) = args.get(2) else {
@@ -94,6 +139,9 @@ fn main() {
         let repeat = args.iter().position(|a| a == "--repeat").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(1usize).max(1);
         let code = bench::run(path, repeat, &registry, args.iter().any(|a| a == "--show"));
         std::process::exit(code);
+    }
+    if engine {
+        std::process::exit(broker::run(registry));
     }
     mcp::serve(registry);
 }

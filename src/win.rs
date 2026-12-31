@@ -250,6 +250,11 @@ pub fn windows_z() -> Vec<HWND> {
 /// the system's own launchers (they own unrelated windows), at a parent that has gone, and at a
 /// "parent" id that was recycled for a younger process.
 pub fn ancestor_chain() -> Vec<(u32, String)> {
+    ancestor_chain_of(unsafe { GetCurrentProcessId() })
+}
+
+/// The same for another process (a client of the shared engine).
+pub fn ancestor_chain_of(pid: u32) -> Vec<(u32, String)> {
     let mut procs: std::collections::HashMap<u32, (u32, String)> = Default::default();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
@@ -265,7 +270,7 @@ pub fn ancestor_chain() -> Vec<(u32, String)> {
     }
     const STOP: &[&str] = &["explorer.exe", "services.exe", "wininit.exe", "winlogon.exe", "userinit.exe", "sihost.exe", "svchost.exe", "csrss.exe", "smss.exe", "system"];
     let mut out: Vec<(u32, String)> = Vec::new();
-    let mut pid = unsafe { GetCurrentProcessId() };
+    let mut pid = pid;
     let mut child_started = process_start(pid);
     while let Some((parent, _)) = procs.get(&pid) {
         if out.len() >= 20 {

@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORIN
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE};
 
 use crate::{guards, input, overlay, win};
+use crate::overlay::PointerState;
 
 fn on(monitor: Option<usize>) -> String {
     monitor.map(|m| format!(" on monitor {}", m + 1)).unwrap_or_default()
@@ -33,6 +34,24 @@ pub fn monitor_index(monitor: Option<u64>) -> Result<Option<usize>, String> {
     }
 }
 
+/// Clicks on known controls go through UI Automation instead of the mouse: with the shared engine, unless config.json says
+/// `live.semanticClicks: false`.
+pub fn semantic_clicks() -> bool {
+    crate::broker::is_engine() && crate::config().pointer("/live/semanticClicks").and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+/// A press with the real mouse, with the AI pointer showing what is meant and what became of it.
+fn press(sx: i32, sy: i32, button: &str, clicks: u32) -> Result<(), String> {
+    overlay::pointer_target(None);
+    overlay::pointer(sx, sy, PointerState::Preview);
+    input::glide(sx, sy, None);
+    overlay::ripple(sx, sy);
+    // the last look is right before each button press, after the glide
+    let r = input::click_at(sx, sy, button, clicks, &|| guards::recheck(Some((sx, sy))));
+    overlay::pointer(sx, sy, if r.is_ok() { PointerState::Dispatched } else { PointerState::Failed });
+    r
+}
+
 pub fn click(x: f64, y: f64, button: &str, clicks: u32, monitor: Option<usize>) -> Result<String, String> {
     guards::keep_work_window()?;
     if monitor.is_none() {
@@ -43,10 +62,7 @@ pub fn click(x: f64, y: f64, button: &str, clicks: u32, monitor: Option<usize>) 
         guards::assert_over_view(sx, sy, x, y)?;
     }
     guards::guard_point(sx, sy)?;
-    input::glide(sx, sy, None);
-    overlay::ripple(sx, sy);
-    // the last look is right before each button press, after the glide
-    input::click_at(sx, sy, button, clicks, &|| guards::recheck(Some((sx, sy))))?;
+    press(sx, sy, button, clicks)?;
     let prefix = match clicks { 2 => "double-", 3 => "triple-", _ => "" };
     Ok(format!("{prefix}{}-clicked ({x}, {y}){}", input::button_flags(button).map(|_| button.to_string())?, on(monitor)))
 }
@@ -57,9 +73,7 @@ pub fn click_screen(sx: i32, sy: i32, button: &str, clicks: u32) -> Result<(), S
     guards::keep_work_window()?;
     guards::guard_point(sx, sy)?;
     overlay::sync_monitor();
-    input::glide(sx, sy, None);
-    overlay::ripple(sx, sy);
-    input::click_at(sx, sy, button, clicks, &|| guards::recheck(Some((sx, sy))))
+    press(sx, sy, button, clicks)
 }
 
 pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_monitor: Option<usize>, button: &str) -> Result<String, String> {
@@ -77,6 +91,7 @@ pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_mon
     guards::guard_point(ex, ey)?;
     input::glide(sx, sy, None);
     overlay::ripple(sx, sy);
+    overlay::pointer(sx, sy, PointerState::Preview);
     guards::recheck(Some((sx, sy)))?;
     // the button is released whatever happens next (an error, a caught panic): see ButtonHold
     let hold = input::ButtonHold::press(button)?;
@@ -91,6 +106,7 @@ pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_mon
         return Err(format!("{e}; the drag was undone (released back at its start)"));
     }
     hold.release();
+    overlay::pointer(ex, ey, PointerState::Dispatched);
     Ok(format!("dragged ({x}, {y}){} to ({to_x}, {to_y}){}", on(monitor), on(to_monitor.or(monitor))))
 }
 

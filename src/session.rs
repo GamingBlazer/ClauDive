@@ -71,6 +71,7 @@ pub fn touch() -> bool {
     t.active = true;
     t.last = Some(Instant::now());
     if starting {
+        crate::broker::forget_turn_over();
         t.home = home_now.unwrap_or_else(start_home);
         t.started = SystemTime::now();
         t.targets.clear();
@@ -191,9 +192,10 @@ pub fn poll_end() -> Option<Ended> {
         return None;
     }
     let quiet = t.last.map(|l| l.elapsed()).unwrap_or_default();
-    let reason = if turn_ended(t.started) {
+    let turn_over = crate::broker::file_ends_task() && turn_ended(t.started) || crate::broker::take_turn_over();
+    let reason = if turn_over {
         Reason::TurnEnded
-    } else if quiet > IDLE_HIDE {
+    } else if quiet > crate::broker::idle_limit(IDLE_HIDE) {
         Reason::Idle
     } else {
         return None;

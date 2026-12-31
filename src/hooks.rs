@@ -214,7 +214,9 @@ pub fn raise_stop() {
     STOP_AT_US.store(now_us(), Ordering::Relaxed);
     STOP_UNIX_MS.store(unix_ms(), Ordering::Relaxed);
     GO_AHEAD_UNIX_MS.store(0, Ordering::Relaxed);
-    STOP.store(true, Ordering::Relaxed);
+    crate::broker::note_stop();
+    STOP.store(true, Ordering::SeqCst);
+    LAST_REFRESH_US.store(0, Ordering::Relaxed); // from now on only the stopped session's window counts
 }
 
 /// Pure rule: does a physical input at `at` (hooks clock) count as the user's go-ahead for a stop raised at `stop_at`?
@@ -267,7 +269,7 @@ fn evaluate(prev_call: Option<u64>) -> bool {
     let stop_at = STOP_AT_US.load(Ordering::Relaxed);
     let last = prev_call.unwrap_or_else(|| LAST_CALL_US.load(Ordering::Relaxed));
     let quiet = quiet_since_stop(now, stop_at, last);
-    let ended_ms = crate::session::turn_ended_at_ms(STOP_UNIX_MS.load(Ordering::Relaxed));
+    let ended_ms = crate::broker::stopped_turn_ended_ms(STOP_UNIX_MS.load(Ordering::Relaxed));
     let go_ahead = GO_AHEAD_UNIX_MS.load(Ordering::Relaxed);
     if may_lift(ended_ms, quiet, go_ahead) {
         lapse(if ended_ms.is_some_and(|t| go_ahead > t) { "the turn ended and the user was seen in the AI app" } else { "30 s without a tool call and the user was seen in the AI app" });
@@ -288,11 +290,12 @@ pub fn try_clear_stop() -> bool {
     evaluate(None)
 }
 
+static LAST_REFRESH_US: AtomicU64 = AtomicU64::new(0);
+
 /// Housekeeping from the overlay's poll: a stop whose conditions are met lapses even when no call arrives.
 pub fn poll_stop() {
     let _ = evaluate(None);
     // keep the hooks' cache of the AI app's windows fresh while a task runs or a stop holds (at most once a second)
-    static LAST_REFRESH_US: AtomicU64 = AtomicU64::new(0);
     if ACTIVE.load(Ordering::Relaxed) || STOP.load(Ordering::Relaxed) {
         let now = now_us();
         let last = LAST_REFRESH_US.load(Ordering::Relaxed);
@@ -301,6 +304,103 @@ pub fn poll_stop() {
             crate::home::refresh_host_cache();
         }
     }
+}
+
+/// The user said, typed or pressed "go on" to the live host (never the model): the stop is lifted.
+pub fn user_go_ahead() {
+    lapse("the user told the live assistant to go on");
+}
+
+// ---------- signals to the live assistant ----------
+
+/// What the hooks report at once. The callback only sends; `broker::run` acts on its own thread.
+pub enum Signal {
+    /// Esc while a task runs
+    Stop,
+    /// Ctrl+Alt+Esc at any time
+    Emergency,
+    /// the push-to-talk key went down or up
+    VoiceKey(bool),
+    /// a button of the panel, pressed by the user (the panel ignores injected clicks)
+    Panel(crate::overlay::UiAction),
+}
+
+static SIGNALS: std::sync::OnceLock<std::sync::mpsc::Sender<Signal>> = std::sync::OnceLock::new();
+/// The push-to-talk key (virtual key code, 0: none). Only while a live host is connected.
+static VOICE_KEY: AtomicU32 = AtomicU32::new(0);
+static VOICE_DOWN: AtomicBool = AtomicBool::new(false);
+/// A live task runs: Esc stops it between two actions too.
+pub static LIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn signals() -> std::sync::mpsc::Receiver<Signal> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = SIGNALS.set(tx);
+    rx
+}
+
+/// The panel's buttons. Stop holds from this moment, whatever the rest of the engine is doing.
+pub fn panel_action(a: crate::overlay::UiAction) {
+    if a == crate::overlay::UiAction::Stop {
+        raise_stop();
+    }
+    signal(Signal::Panel(a));
+}
+
+fn signal(s: Signal) {
+    if let Some(tx) = SIGNALS.get() {
+        let _ = tx.send(s);
+    }
+}
+
+/// Keys that may be push-to-talk: the right-hand Ctrl, Shift and Alt, Pause, Scroll Lock, Insert, the menu key and F1 to F24.
+/// Nothing one types with, so exempting it hides no other input.
+pub fn may_be_voice_key(vk: u32) -> bool {
+    matches!(vk, 0xA1 | 0xA3 | 0xA5 | 0x13 | 0x91 | 0x2D | 0x5D | 0x70..=0x87)
+}
+
+pub fn set_voice_key(vk: u32) {
+    let vk = if may_be_voice_key(vk) { vk } else { 0 };
+    // the same key again (settings saved while it is held) changes nothing; another one ends what the old one began
+    if VOICE_KEY.swap(vk, Ordering::Relaxed) != vk {
+        release_voice_key();
+    }
+}
+
+fn release_voice_key() {
+    if VOICE_DOWN.swap(false, Ordering::Relaxed) {
+        signal(Signal::VoiceKey(false));
+    }
+}
+
+/// The key's release goes to the lock screen or a security prompt when one comes up: then it counts as let go. Asked once
+/// a second.
+pub fn release_lost_voice_key() {
+    if !VOICE_DOWN.load(Ordering::Relaxed) {
+        return;
+    }
+    let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if fg.0.is_null() || crate::guards::LOCKED.contains(&crate::win::exe_name(crate::win::pid_of(fg)).as_str()) {
+        release_voice_key();
+    }
+}
+
+/// The push-to-talk key itself: not a takeover, not an answer, and no app sees it (held while the agent types, Ctrl would
+/// turn its text into shortcuts). Returns true when the event is to be swallowed.
+fn voice_key(vk: u32, down: bool) -> bool {
+    let key = VOICE_KEY.load(Ordering::Relaxed);
+    if key == 0 || vk != key {
+        return false;
+    }
+    let was = VOICE_DOWN.swap(down, Ordering::Relaxed);
+    if was != down {
+        signal(Signal::VoiceKey(down));
+    }
+    down || was // a release whose press went to the app goes there too
+}
+
+fn ctrl_alt_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { [0x11, 0x12].iter().all(|&vk| (GetAsyncKeyState(vk) as u16) & 0x8000 != 0) }
 }
 
 // ---------- the hooks ----------
@@ -318,12 +418,18 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             KEYS.fetch_add(1, Ordering::Relaxed);
         }
         if key.flags.0 & LLKHF_INJECTED.0 == 0 {
+            if voice_key(key.vkCode, down) {
+                return LRESULT(1);
+            }
             USER_AT_US.store(now_us(), Ordering::Relaxed);
             if down {
                 USER_KEY_AT_US.store(now_us(), Ordering::Relaxed);
             }
-            if down && key.vkCode == 0x1B && ACTIVE.load(Ordering::Relaxed) {
+            if down && key.vkCode == 0x1B && (ACTIVE.load(Ordering::Relaxed) || LIVE.load(Ordering::Relaxed)) {
                 raise_stop();
+                signal(Signal::Stop);
+            } else if down && key.vkCode == 0x1B && SIGNALS.get().is_some() && ctrl_alt_held() {
+                signal(Signal::Emergency);
             } else {
                 physical_input(down, key.vkCode, None);
             }
@@ -494,6 +600,15 @@ mod tests {
         assert!(!is_cached_host(&cache, 0, 0, false)); // nothing in front
         assert!(is_cached_host(&[], 333, 333, true)); // nothing known at all: cannot tell, so it counts
         assert!(!is_cached_host(&[], 333, 333, false)); // a known AI app with no listed window: nothing counts
+    }
+
+    #[test]
+    fn only_keys_nobody_types_with_can_be_push_to_talk() {
+        for vk in [0x41, 0x20, 0x0D, 0x1B, 0x08, 0x25, 0xA0, 0xA2, 0xA4, 0x5B, 0] {
+            assert!(!may_be_voice_key(vk), "{vk:#x}");
+        }
+        assert!(may_be_voice_key(0xA3)); // right Ctrl
+        assert!(may_be_voice_key(0x78)); // F9
     }
 
     #[test]

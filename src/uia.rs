@@ -2,6 +2,7 @@
 //! set_value / read_text, secondary actions, name search and focus text polling. Properties are
 //! fetched with a cache request so each element costs one cross-process call.
 
+use crate::overlay::PointerState;
 use crate::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -805,6 +806,12 @@ fn guard_element(e: &Elem) -> Result<(), String> {
     guards::guard_element_process(pid, win::hwnd_from(e.hwnd))
 }
 
+/// The AI pointer at a control that was used without the mouse.
+fn show(e: &Elem, state: PointerState) {
+    crate::overlay::pointer_target(outline(&e.control));
+    crate::overlay::pointer(e.cx, e.cy, state);
+}
+
 pub fn set_value(target: &str, value: &str) -> Result<String, String> {
     if value.len() > crate::actions::MAX_TYPE_BYTES {
         return Err(format!("value is {} bytes; the limit is {} (1 MB)", value.len(), crate::actions::MAX_TYPE_BYTES));
@@ -816,6 +823,7 @@ pub fn set_value(target: &str, value: &str) -> Result<String, String> {
         if !read_only {
             unsafe { p.SetValue(&BSTR::from(value)) }.map_err(|e| format!("SetValue: {e}"))?;
             let now = unsafe { s(p.CurrentValue()) };
+            show(&e, if now == value { PointerState::Done } else { PointerState::Dispatched });
             return Ok(format!("set {:?}; it now reads {:?}", e.name, now.chars().take(200).collect::<String>()));
         }
     }
@@ -912,6 +920,7 @@ pub fn element_action(target: &str, action: &str) -> Result<String, String> {
                 let p = pattern::<IUIAutomationTogglePattern>(&e.control, UIA_TogglePatternId).ok_or_else(|| unsupported("toggle"))?;
                 p.Toggle().map_err(|e| e.to_string())?;
                 let on = p.CurrentToggleState().map(|st| st == ToggleState_On).unwrap_or(false);
+                show(&e, PointerState::Dispatched);
                 return Ok(format!("toggled {label:?}; it is now {}", if on { "on" } else { "off" }));
             }
             "select" => pattern::<IUIAutomationSelectionItemPattern>(&e.control, UIA_SelectionItemPatternId).ok_or_else(|| unsupported("select"))?.Select().map_err(|e| e.to_string())?,
@@ -920,7 +929,103 @@ pub fn element_action(target: &str, action: &str) -> Result<String, String> {
             _ => pattern::<IUIAutomationScrollItemPattern>(&e.control, UIA_ScrollItemPatternId).ok_or_else(|| unsupported("scroll_into_view"))?.ScrollIntoView().map_err(|e| e.to_string())?,
         }
     }
+    show(&e, PointerState::Dispatched);
     Ok(format!("{}: {label:?}", act.replace('_', " ")))
+}
+
+/// A control's outline on the screen.
+pub fn outline(e: &IUIAutomationElement) -> Option<win::Rect> {
+    let r = unsafe { e.CurrentBoundingRectangle() }.ok()?;
+    (r.right > r.left && r.bottom > r.top).then_some(win::Rect { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
+}
+
+/// What `semantic_click` did: `verified` when the control's own state shows it.
+pub struct Semantic {
+    pub what: &'static str,
+    pub verified: bool,
+}
+
+/// A plain left click done by the control itself (Invoke, Toggle, Select), so the mouse and the keyboard focus stay with
+/// the user. None: this kind of control needs a real click. The caller has made every check a real click needs.
+pub fn semantic_click(e: &IUIAutomationElement, kind: &str) -> Option<Result<Semantic, String>> {
+    struct Job(IUIAutomationElement);
+    unsafe impl Send for Job {} // UI Automation client objects are free-threaded
+    let toggle = pattern::<IUIAutomationTogglePattern>(e, UIA_TogglePatternId).is_some();
+    let how = match kind {
+        "CheckBox" if toggle => "toggle",
+        "Button" if toggle => "toggle",
+        "RadioButton" | "TabItem" if pattern::<IUIAutomationSelectionItemPattern>(e, UIA_SelectionItemPatternId).is_some() => "select",
+        "MenuItem" if pattern::<IUIAutomationExpandCollapsePattern>(e, UIA_ExpandCollapsePatternId).is_some() => return None,
+        "Button" | "Hyperlink" | "MenuItem" if pattern::<IUIAutomationInvokePattern>(e, UIA_InvokePatternId).is_some() => "invoke",
+        _ => return None,
+    };
+    if unsafe { e.CurrentIsEnabled() }.is_ok_and(|b| !b.as_bool()) {
+        return Some(Err("the control is disabled, so it was not clicked".into()));
+    }
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // 0: may still be sent, 1: being sent, 2: given up. A click must not arrive after a stop, a cancel or our own timeout.
+    let phase = std::sync::Arc::new(AtomicU8::new(0));
+    let made = crate::broker::GENERATION.load(Ordering::SeqCst);
+    let mine = phase.clone();
+    let go = move || {
+        !crate::hooks::STOP.load(Ordering::SeqCst) && crate::broker::GENERATION.load(Ordering::SeqCst) == made && mine.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    };
+    let job = Job(e.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    // some apps answer only when the dialog the click opened is closed again: do not wait for them on this thread
+    let _ = std::thread::Builder::new().name("invoke".into()).spawn(move || unsafe {
+        let job = job;
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        let e = &job.0;
+        let none = || Ok(None); // stopped meanwhile: nothing was sent
+        let r: windows::core::Result<Option<Semantic>> = (|| match how {
+            "toggle" => {
+                let p: IUIAutomationTogglePattern = e.GetCurrentPattern(UIA_TogglePatternId)?.cast()?;
+                let before = p.CurrentToggleState()?;
+                if !go() {
+                    return none();
+                }
+                p.Toggle()?;
+                Ok(Some(Semantic { what: "toggled", verified: p.CurrentToggleState().is_ok_and(|now| now != before) }))
+            }
+            "select" => {
+                let p: IUIAutomationSelectionItemPattern = e.GetCurrentPattern(UIA_SelectionItemPatternId)?.cast()?;
+                if !go() {
+                    return none();
+                }
+                p.Select()?;
+                Ok(Some(Semantic { what: "selected", verified: p.CurrentIsSelected().is_ok_and(|b| b.as_bool()) }))
+            }
+            _ => {
+                let p: IUIAutomationInvokePattern = e.GetCurrentPattern(UIA_InvokePatternId)?.cast()?;
+                if !go() {
+                    return none();
+                }
+                p.Invoke()?;
+                Ok(Some(Semantic { what: "pressed", verified: false }))
+            }
+        })();
+        let _ = tx.send(r.map_err(|e| e.message()));
+    });
+    let t = std::time::Instant::now();
+    let nothing = || Err("stopped before the click, so nothing was pressed".to_string());
+    Some(loop {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(Ok(Some(s))) => break Ok(s),
+            Ok(Ok(None)) => break nothing(),
+            Ok(Err(why)) => break Err(why),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err("the click could not be made".into()),
+            Err(_) => {}
+        }
+        let cancelled = crate::mcp::cancelled();
+        if cancelled || t.elapsed() > Duration::from_millis(1500) {
+            if phase.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                break if cancelled { nothing() } else { Err("the app does not answer, so nothing was pressed".into()) };
+            }
+            // sent: the app is still busy with it (an open dialog, for example)
+            break Ok(Semantic { what: "sent a press, whose outcome is not known yet, to", verified: false });
+        }
+    })
 }
 
 pub fn element_from_handle(hwnd: HWND) -> Option<IUIAutomationElement> {

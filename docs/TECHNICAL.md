@@ -6,7 +6,8 @@
 A native Rust MCP server that lets an AI client see and drive the Windows desktop:
 - **Seeing:** window and monitor screenshots (Windows.Graphics.Capture, so covered and GPU-rendered windows work), UI Automation control trees and on-screen text recognition (Windows OCR).
 - **Acting:** clicks, typing and app launching.
-- **Indicator:** an on-screen status pill, edge glows and a click ripple, all GPU-animated and coloured per client.
+- **Indicator:** a compact on-screen panel with a Stop button, a separate AI pointer and a click ripple, coloured per client.
+- **Live assistant (optional, experimental):** see [LIVE.md](LIVE.md).
 - **Safety guards:** physical Esc stops the agent, user input is detected, the AI app's own window and password managers and the lock screen are never driven.
 
 One file (about 7 MB), no runtime needed, 22 tools.
@@ -213,12 +214,12 @@ Copy `config.example.json` to `config.json` next to the server:
     }
 
 The indicator follows the connected AI client (MCP `clientInfo`: `initialize` params for older clients,
-`_meta["io.modelcontextprotocol/clientInfo"]` for 2026-07-28): the glows, pill, ripple and name use the client's
+`_meta["io.modelcontextprotocol/clientInfo"]` for 2026-07-28): the panel, pointer, ripple and name use the client's
 colour and name, "Claude is using your computer", "Codex is using ...", "AI is using ..." when unknown, and the
 finished banner says "✓  Claude finished" or "✓  Done". Built-in colours: claude #D97757, codex / openai / chatgpt
 #10A37F, gemini #4285F4, copilot / visual studio code / vscode #8957E5, cursor #A1A1AA, windsurf / codeium #09B6A2,
 anything else #6366F1. Precedence: `clientColors` (a map of name substring to hex) first, then `accentColor` (one
-colour for every client), then the built-in table, then the default. `strings.usingComputer` overrides the pill text.
+colour for every client), then the built-in table, then the default. `strings.usingComputer` overrides the panel text.
 `status` reports `client`, `clientDisplay` and `accent`.
 
 `apps.allowed` (exe names, e.g. `["msedge.exe", "notepad.exe"]`) restricts which apps the AI may
@@ -247,7 +248,7 @@ then delete the exe and, if you added one, the `turn-ended` Stop hook from your 
 ## Notes
 
 - Everything runs locally; screenshots go only to the connected AI client, like any tool result.
-- The indicator windows (pill, glows, ripple) are click-through and excluded from screen
+- The indicator windows (panel, pointer, ripple) never take the focus, let clicks through outside the panel's buttons, and are excluded from screen
   capture, so they never appear in screenshots or screen shares. The real Windows cursor is never
   hidden or replaced: older builds swapped the system cursors for a blank one during a task, which left
   them invisible if the server was killed; the server now reloads the cursor scheme once at start-up and

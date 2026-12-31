@@ -21,8 +21,9 @@
 
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
+use crate::broker::{self, Client, Role};
 use crate::sync::Mutex;
 
 use serde_json::{json, Value};
@@ -43,34 +44,81 @@ const UNSUPPORTED_VERSION: i64 = -32022;
 /// The tool list never changes while the process runs; one hour is a conservative hint.
 const LIST_TTL_MS: u64 = 3_600_000;
 
-/// A legacy `initialize` happened on this process.
-static INITIALIZED: AtomicBool = AtomicBool::new(false);
-/// Request ids (JSON text) received and not yet answered.
+/// One request on its way to the main thread, with the client that made it.
+pub struct Job {
+    client: Arc<Client>,
+    msg: Value,
+}
+
+/// Requests (`key`: client and id) received and not yet answered.
 static PENDING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// Ids the client cancelled while pending.
+/// Requests their own client cancelled while pending: they get no answer.
 static CANCELLED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// The request being executed.
-static CURRENT: Mutex<Option<String>> = Mutex::new(None);
+/// Requests interrupted by the user (stop or pause) or by another part of the engine: they end early but are answered.
+static INTERRUPTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The request being executed, and who made it.
+static CURRENT: Mutex<Option<(String, Arc<Client>)>> = Mutex::new(None);
 /// progressToken of the request being executed.
 static PROGRESS: Mutex<Option<Value>> = Mutex::new(None);
+
+static REGISTRY: std::sync::OnceLock<Registry> = std::sync::OnceLock::new();
+
+type Keys = Mutex<Option<HashSet<String>>>;
+
+fn has(set: &Keys, key: &str) -> bool {
+    set.lock().unwrap().as_ref().is_some_and(|s| s.contains(key))
+}
+
+fn add(set: &Keys, key: String) {
+    set.lock().unwrap().get_or_insert_with(HashSet::new).insert(key);
+}
+
+fn remove(set: &Keys, key: &str) {
+    if let Some(s) = set.lock().unwrap().as_mut() {
+        s.remove(key);
+    }
+}
+
+fn key(client: &Client, id: &Value) -> String {
+    format!("{}:{id}", client.id)
+}
+
+/// Interrupts everything running or waiting, of every client; how many requests that was.
+pub fn stop_all() -> usize {
+    let all: Vec<String> = PENDING.lock().unwrap().as_ref().map(|s| s.iter().cloned().collect()).unwrap_or_default();
+    let n = all.len();
+    all.into_iter().for_each(|k| add(&INTERRUPTED, k));
+    n
+}
+
+/// A client has gone: its running and waiting requests are cancelled.
+pub fn drop_client(id: u64) {
+    let prefix = format!("{id}:");
+    let mine: Vec<String> = PENDING.lock().unwrap().as_ref().map(|s| s.iter().filter(|k| k.starts_with(&prefix)).cloned().collect()).unwrap_or_default();
+    mine.into_iter().for_each(|k| add(&CANCELLED, k));
+}
 
 fn server_info() -> Value {
     json!({"name": "desktop-control", "version": env!("CARGO_PKG_VERSION")})
 }
 
-/// True when the client cancelled the request that is executing; long operations poll this.
+/// True when the request that is executing was cancelled or interrupted; long operations poll this.
 pub fn cancelled() -> bool {
     let cur = CURRENT.lock().unwrap();
-    match cur.as_ref() {
-        Some(id) => CANCELLED.lock().unwrap().as_ref().map(|s| s.contains(id)).unwrap_or(false),
-        None => false,
+    cur.as_ref().is_some_and(|(key, _)| has(&CANCELLED, key) || has(&INTERRUPTED, key))
+}
+
+fn to_current(msg: &Value) {
+    let client = CURRENT.lock().unwrap().as_ref().map(|(_, c)| c.clone());
+    if let Some(c) = client {
+        c.send(msg);
     }
 }
 
 /// `notifications/progress` for the request being executed, when it carried a progressToken.
 pub fn progress(done: f64, total: f64, message: &str) {
     let Some(token) = PROGRESS.lock().unwrap().clone() else { return };
-    write_msg(&json!({
+    to_current(&json!({
         "jsonrpc": "2.0",
         "method": "notifications/progress",
         "params": {"progressToken": token, "progress": done, "total": total, "message": message}
@@ -80,7 +128,7 @@ pub fn progress(done: f64, total: f64, message: &str) {
 /// `notifications/progress` without a known total (a script: the number of steps so far).
 pub fn progress_count(done: f64, message: &str) {
     let Some(token) = PROGRESS.lock().unwrap().clone() else { return };
-    write_msg(&json!({
+    to_current(&json!({
         "jsonrpc": "2.0",
         "method": "notifications/progress",
         "params": {"progressToken": token, "progress": done, "message": message}
@@ -122,98 +170,144 @@ pub fn read_line_limited<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -
     }
 }
 
-fn spawn_reader() -> mpsc::Receiver<Value> {
-    let (tx, rx) = mpsc::channel::<Value>();
-    std::thread::Builder::new()
-        .name("stdin".into())
-        .spawn(move || {
-            let mut stdin = io::stdin().lock();
-            let mut raw: Vec<u8> = Vec::new();
-            loop {
-                match read_line_limited(&mut stdin, &mut raw, MAX_LINE) {
-                    Ok(Some(true)) => {}
-                    Ok(Some(false)) => {
-                        write_msg(&error(Value::Null, -32600, &format!("request too large: a line is limited to {} MB and was skipped", MAX_LINE / (1024 * 1024)), None));
-                        continue;
-                    }
-                    _ => break,
-                }
-                let Ok(line) = std::str::from_utf8(&raw) else {
-                    write_msg(&error(Value::Null, -32700, "parse error: the line is not valid UTF-8", None));
-                    continue;
-                };
-                let line = line.trim_end_matches('\r');
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let msg: Value = match serde_json::from_str(line) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        write_msg(&error(Value::Null, -32700, &format!("parse error: {e}"), None));
-                        continue;
-                    }
-                };
-                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-                if method == "notifications/cancelled" {
-                    // only a request still pending can be cancelled; anything else is ignored
-                    if let Some(rid) = msg.pointer("/params/requestId") {
-                        let key = rid.to_string();
-                        let pending = PENDING.lock().unwrap().as_ref().map(|s| s.contains(&key)).unwrap_or(false);
-                        if pending {
-                            let reason = msg.pointer("/params/reason").and_then(Value::as_str).unwrap_or("");
-                            eprintln!("mcp: request {key} cancelled by the client {reason}");
-                            CANCELLED.lock().unwrap().get_or_insert_with(HashSet::new).insert(key);
-                        }
-                    }
-                    continue;
-                }
-                if let Some(id) = msg.get("id").filter(|i| !i.is_null()) {
-                    PENDING.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.to_string());
-                }
-                if tx.send(msg).is_err() {
-                    break;
+/// Reads one client's requests until its input ends. Cancellations and everything that must work while a tool runs are
+/// handled here; the rest goes to the main thread.
+pub fn read_loop<R: BufRead>(input: &mut R, client: &Arc<Client>, tx: &mpsc::Sender<Job>) {
+    let mut raw: Vec<u8> = Vec::new();
+    loop {
+        match read_line_limited(input, &mut raw, MAX_LINE) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => {
+                client.send(&error(Value::Null, -32600, &format!("request too large: a line is limited to {} MB and was skipped", MAX_LINE / (1024 * 1024)), None));
+                continue;
+            }
+            _ => break,
+        }
+        let Ok(line) = std::str::from_utf8(&raw) else {
+            client.send(&error(Value::Null, -32700, "parse error: the line is not valid UTF-8", None));
+            continue;
+        };
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                client.send(&error(Value::Null, -32700, &format!("parse error: {e}"), None));
+                continue;
+            }
+        };
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        if method == "notifications/cancelled" {
+            // only a request still pending can be cancelled; anything else is ignored
+            if let Some(rid) = msg.pointer("/params/requestId") {
+                let key = key(client, rid);
+                if has(&PENDING, &key) {
+                    let reason = msg.pointer("/params/reason").and_then(Value::as_str).unwrap_or("");
+                    eprintln!("mcp: request {key} cancelled by the client {reason}");
+                    add(&CANCELLED, key);
+                } else {
+                    broker::cancel_task(&key);
                 }
             }
-            // stdin closed: the client is gone; dropping tx ends serve()
-        })
-        .expect("stdin thread");
-    rx
-}
-
-pub fn serve(registry: Registry) {
-    let rx = spawn_reader();
-    for msg in rx {
-        handle(&registry, msg);
+            continue;
+        }
+        let id = msg.get("id").filter(|i| !i.is_null()).cloned();
+        if broker::is_engine() {
+            let none = Value::Null;
+            let params = msg.get("params").unwrap_or(&none);
+            if method.starts_with("live/") {
+                let r = broker::control(client, method, params);
+                if let Some(id) = id {
+                    client.send(&match r {
+                        Ok(v) => result(id, v),
+                        Err(e) => error(id, INVALID_PARAMS, &e, None),
+                    });
+                }
+                continue;
+            }
+            if let Some(id) = id.as_ref().filter(|_| method == "tools/call" && params["name"] == LIVE_TASK && offers_live_task(client)) {
+                match era(client, id, params) {
+                    Err(e) => client.send(&e),
+                    Ok(era) => {
+                        let token = params.pointer("/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned();
+                        broker::start_task(client, key(client, id), id.clone(), era == Era::Modern, &params["arguments"], token);
+                    }
+                }
+                continue;
+            }
+        }
+        // everything but a tool call is answered at once, so a session can connect while another one's long call runs
+        if let Some(id) = id.as_ref().filter(|_| broker::is_engine() && method != "tools/call") {
+            if let Some(registry) = REGISTRY.get() {
+                client.send(&dispatch(registry, client, id.clone(), method, msg.get("params").unwrap_or(&Value::Null)));
+                continue;
+            }
+        }
+        if let Some(id) = &id {
+            add(&PENDING, key(client, id));
+        }
+        if tx.send(Job { client: client.clone(), msg }).is_err() {
+            break;
+        }
     }
 }
 
-fn handle(registry: &Registry, msg: Value) {
+/// The plain stdio server: one client, for as long as its stdin is open.
+pub fn serve(registry: Registry) {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("stdin".into())
+        // stdin closed: the client is gone; dropping tx ends serve_jobs()
+        .spawn(move || read_loop(&mut io::stdin().lock(), &Client::stdio(), &tx))
+        .expect("stdin thread");
+    serve_jobs(registry, rx);
+}
+
+/// Runs requests one at a time (one mouse, one keyboard) on the calling thread.
+pub fn serve_jobs(registry: Registry, rx: mpsc::Receiver<Job>) {
+    let registry = REGISTRY.get_or_init(|| registry);
+    for job in rx {
+        handle(registry, job);
+    }
+}
+
+fn handle(registry: &Registry, Job { client, msg }: Job) {
     let Some(id) = msg.get("id").filter(|i| !i.is_null()).cloned() else {
         return; // notification (initialized, ...): nothing to answer
     };
-    let key = id.to_string();
+    let key = key(&client, &id);
     let finish_request = |key: &str| {
-        PENDING.lock().unwrap().as_mut().map(|s| s.remove(key));
-        CANCELLED.lock().unwrap().as_mut().map(|s| s.remove(key));
+        remove(&PENDING, key);
+        remove(&CANCELLED, key);
+        remove(&INTERRUPTED, key);
         *CURRENT.lock().unwrap() = None;
         *PROGRESS.lock().unwrap() = None;
     };
     // cancelled before it started
-    if CANCELLED.lock().unwrap().as_ref().map(|s| s.contains(&key)).unwrap_or(false) {
+    if has(&CANCELLED, &key) {
         finish_request(&key);
         return;
     }
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
-    *CURRENT.lock().unwrap() = Some(key.clone());
-    *PROGRESS.lock().unwrap() = params.pointer("/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned();
-    let reply = dispatch(registry, id, &method, &params);
-    let was_cancelled = cancelled();
-    finish_request(&key);
-    if was_cancelled {
-        return; // per spec: no response for a cancelled request
+    if method == "tools/call" && has(&INTERRUPTED, &key) {
+        // stopped or paused while it waited: what it was based on is no longer true
+        finish_request(&key);
+        let modern = matches!(era(&client, &id, &params), Ok(Era::Modern));
+        client.send(&result(id, tool_result(modern, "interrupted by the user before it started, so nothing was done", true)));
+        return;
     }
-    write_msg(&reply);
+    *CURRENT.lock().unwrap() = Some((key.clone(), client.clone()));
+    *PROGRESS.lock().unwrap() = params.pointer("/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned();
+    let reply = dispatch(registry, &client, id, &method, &params);
+    let silent = has(&CANCELLED, &key);
+    finish_request(&key);
+    if silent {
+        return; // per spec: no response for a request its client cancelled
+    }
+    client.send(&reply);
 }
 
 /// How a request identifies its protocol era.
@@ -225,7 +319,7 @@ enum Era {
 
 /// Version handling per request: the `_meta` key decides; without it the request must follow a
 /// legacy `initialize`.
-fn era(id: &Value, params: &Value) -> Result<Era, Value> {
+fn era(client: &Client, id: &Value, params: &Value) -> Result<Era, Value> {
     match params.pointer("/_meta").and_then(|m| m.get(META_VERSION)) {
         Some(Value::String(v)) => {
             if !SUPPORTED.contains(&v.as_str()) {
@@ -239,7 +333,7 @@ fn era(id: &Value, params: &Value) -> Result<Era, Value> {
             Ok(if v == PROTOCOL { Era::Modern } else { Era::Legacy })
         }
         Some(_) => Err(error(id.clone(), INVALID_PARAMS, &format!("_meta[{META_VERSION}] must be a string"), None)),
-        None if INITIALIZED.load(Ordering::Relaxed) => Ok(Era::Legacy),
+        None if client.initialized.load(Ordering::Relaxed) => Ok(Era::Legacy),
         None => Err(error(
             id.clone(),
             INVALID_PARAMS,
@@ -259,14 +353,14 @@ fn finish_result(era: Era, mut result: Value) -> Value {
     result
 }
 
-fn dispatch(registry: &Registry, id: Value, method: &str, params: &Value) -> Value {
+fn dispatch(registry: &Registry, client: &Arc<Client>, id: Value, method: &str, params: &Value) -> Value {
     crate::client::note(params); // who is connected: the indicator's colour and name follow the client
     match method {
         "initialize" => {
             // legacy handshake (2025-11-25 and earlier): echo a version we serve, else our newest legacy one
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
             let version = if SUPPORTED[1..].contains(&asked) { asked } else { SUPPORTED[1] };
-            INITIALIZED.store(true, Ordering::Relaxed);
+            client.initialized.store(true, Ordering::Relaxed);
             result(
                 id,
                 json!({
@@ -299,14 +393,14 @@ fn dispatch(registry: &Registry, id: Value, method: &str, params: &Value) -> Val
             )
         }
         "ping" => result(id, json!({})),
-        "tools/list" => match era(&id, params) {
+        "tools/list" => match era(client, &id, params) {
             Err(e) => e,
             Ok(era) => result(
                 id,
-                finish_result(era, json!({"tools": registry.list(), "ttlMs": LIST_TTL_MS, "cacheScope": "public"})),
+                finish_result(era, json!({"tools": tool_list(registry, client), "ttlMs": LIST_TTL_MS, "cacheScope": "public"})),
             ),
         },
-        "tools/call" => match era(&id, params) {
+        "tools/call" => match era(client, &id, params) {
             Err(e) => e,
             Ok(era) => {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -316,7 +410,20 @@ fn dispatch(registry: &Registry, id: Value, method: &str, params: &Value) -> Val
                     return error(id, INVALID_PARAMS, &format!("Unknown tool: {name}"), None);
                 }
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let body = match registry.call(name, args) {
+                let t0 = std::time::Instant::now();
+                let done = broker::admit(client, name, params).and_then(|_| {
+                    broker::action_event(client, name, &args, "pending", 0, "");
+                    let r = registry.call(name, args.clone());
+                    let phase = match &r {
+                        Ok(_) => "completed",
+                        Err(_) if cancelled() => "cancelled",
+                        Err(_) => "failed",
+                    };
+                    let why = r.as_ref().err().map(|e| e.chars().take(200).collect::<String>()).unwrap_or_default();
+                    broker::action_event(client, name, &args, phase, t0.elapsed().as_millis(), &why);
+                    r
+                });
+                let body = match done {
                     Ok(out) => {
                         let mut r = json!({"content": out.content, "isError": false});
                         if let Some(sc) = out.structured {
@@ -345,8 +452,43 @@ fn error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": e})
 }
 
+/// A plain text tool result.
+pub fn tool_result(modern: bool, text: &str, is_error: bool) -> Value {
+    finish_result(if modern { Era::Modern } else { Era::Legacy }, json!({"content": [Content::text(text)], "isError": is_error}))
+}
+
+const LIVE_TASK: &str = "live_task";
+
+/// The live assistant's own session never sees the tool: it cannot hand its work to itself.
+fn offers_live_task(client: &Client) -> bool {
+    client.role == Role::Mcp && broker::live_enabled()
+}
+
+fn tool_list(registry: &Registry, client: &Client) -> Vec<Value> {
+    let mut tools = registry.list();
+    if broker::is_engine() && offers_live_task(client) {
+        tools.push(json!({
+            "name": LIVE_TASK,
+            "title": "Live desktop assistant",
+            "description": "Hand a desktop task to the live assistant: it works on the screen, says what it is doing and takes the user's questions and corrections by voice or typing while it works. Use it for a task on the screen that the user follows live; use the other tools for a single quick step. Returns when the task is done, was stopped, or needs an answer (then ask the user and call again with reply_to). While it runs, do not use the other desktop tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "objective": {"type": "string", "description": "What the user wants, in their words, complete"},
+                    "context": {"type": "string", "description": "What the assistant must know from this conversation: names, paths, decisions, what is already open or done"},
+                    "constraints": {"type": "string", "description": "What it must not do, and which steps the user has already approved"},
+                    "reply_to": {"type": "string", "description": "The task id of an earlier call that asked something; objective is then the user's answer"}
+                },
+                "required": ["objective"]
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true}
+        }));
+    }
+    tools
+}
+
 /// One message per line, written atomically (the reader thread and the main thread both write).
-fn write_msg(msg: &Value) {
+pub fn write_stdout(msg: &Value) {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let _ = serde_json::to_writer(&mut out, msg);

@@ -14,7 +14,7 @@
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 [![GitHub stars](https://img.shields.io/github/stars/GamingBlazer/computer-use-rust?style=social)](https://github.com/GamingBlazer/computer-use-rust/stargazers)
 
-> 🚧 **Pre-release (v0.3.5).** Everything below works today unless marked *planned*. Until v1.0 the program file is still
+> 🚧 **Pre-release (v0.4.0).** Everything below works today unless marked *planned* or *experimental*. Until v1.0 the program file is still
 > called `desktop-control.exe`; it becomes `computer-use.exe` at release.
 
 <picture>
@@ -22,9 +22,9 @@
   <img src="docs/demo.gif" alt="Demo: an AI agent opens several sites in Edge tabs, looks up Rust on Wikipedia, closes the extra tabs and writes a short summary in WordPad with Computer Use (Rust)" width="900">
 </picture>
 
-<sub>Real run: three sites opened in tabs, a Wikipedia search, the extra tabs closed, then a summary typed in WordPad. Only idle waits (page loads, pauses) play at 3x speed.</sub>
+<sub>Real run: three sites opened in tabs, a Wikipedia search, the extra tabs closed, then a summary typed in WordPad. Only idle waits (page loads, pauses) play at 3x speed. Recorded with v0.3, which still had the glowing frame.</sub>
 
-**[What is it?](#-what-is-computer-use-rust)** · **[Why it's different](#-why-its-different)** · **[All features](#-all-features)** · **[Benchmarks](#-benchmarks)** · **[Quick start](#-quick-start)** · **[Safety](#%EF%B8%8F-safety-first)** · **[FAQ](#-faq)**
+**[What is it?](#-what-is-computer-use-rust)** · **[Why it's different](#-why-its-different)** · **[All features](#-all-features)** · **[Benchmarks](#-benchmarks)** · **[Live assistant](#%EF%B8%8F-live-assistant-experimental)** · **[Quick start](#-quick-start)** · **[Safety](#%EF%B8%8F-safety-first)** · **[FAQ](#-faq)**
 
 ### ⭐ If Computer Use (Rust) saves you time, please [star the repo](https://github.com/GamingBlazer/computer-use-rust/stargazers). It helps others find it! ⭐
 
@@ -98,6 +98,27 @@ Same flow as **one `run_script`** instead of 11 single calls (0.3.0 measurement,
 
 ---
 
+## 🎙️ Live assistant (experimental)
+
+New in v0.4.0, **off by default**. Give a desktop task in your Claude Code terminal and watch a live assistant do it. It tells you
+what it is doing, and you can talk to it while it works.
+
+<img src="docs/live-panel.png" alt="The live assistant's panel: what it heard, what it says, its state, and buttons for microphone, speaker, pause and stop" width="720">
+
+- 🗣️ **Say more at any time.** Add something, correct it, ask a question or change your mind: hold the talk key and speak, or send a line with `desktop-control.exe live say "…"` from another terminal (if you allow that in `config.json`). It reaches the *same* task, and your terminal session gets one result that covers everything.
+- 🖱️ **Your mouse stays yours.** Buttons and fields that support it are pressed through UI Automation, and a separate coloured pointer shows where the AI works. Where only a real click works, it says so.
+- ⏹️ **Stop is local.** Esc, Ctrl+Alt+Esc or the Stop button work without the AI or the network, and everything asked before the stop is void.
+- 🔊 **Speech stays on your PC.** It speaks with the voices built into Windows and listens with Windows' offline recogniser (English), only while you hold the talk key or have switched the microphone on. Nothing speaks or listens until you allow it.
+- 🔐 **One AI at a time.** Several Claude Code terminals share one engine; only one can use the desktop at any moment.
+- 💳 **Your Claude plan, no API key.** It refuses to run on API billing and stops when the plan is used up.
+
+It needs Claude Code and Node 18+. **How to switch it on, settings, privacy and limits: [docs/LIVE.md](docs/LIVE.md).**
+
+> **Not proven yet:** speaking to it with a real microphone (additions, corrections and stops were tested by text, the recogniser with synthetic
+> voices), hands-free listening, mixed-DPI and multi-monitor setups. The ordinary tools don't depend on any of this.
+
+---
+
 ## 🧰 All features
 
 ### 👀 See the screen
@@ -135,8 +156,8 @@ Same flow as **one `run_script`** instead of 11 single calls (0.3.0 measurement,
 - **Live progress** reported to your AI client for long batches, and **real cancellation**: stop a long wait from your client and it stops promptly.
 
 ### 👁️ Stay informed
-- **On-screen indicator**: a soft glowing frame and a status pill ("clicking", "typing", "thinking…") drawn on the GPU. It's click-through, never takes focus and **never appears in screenshots**.
-- **A visible cursor** with a click ripple, so you can follow every move.
+- **On-screen indicator**: a compact panel at the edge of the screen ("clicking", "typing", "thinking…") with a **Stop button**. No glowing frame around your screen any more. It never takes focus and **never appears in screenshots**.
+- **A separate AI pointer** with a click ripple shows where the AI is working.
 - **Done = obvious**: ✓ banner, chime, and **automatic return to your editor** (VS Code, a terminal, …), even if the AI forgets to say it's finished.
 - **Never yanks you around**: if you've switched to another app yourself, it flashes your editor in the taskbar instead.
 
@@ -209,7 +230,7 @@ Download from the [latest release](https://github.com/GamingBlazer/computer-use-
 2. Right-click it → **Properties** → tick **Unblock** → **OK** (do this before extracting).
 3. Right-click → **Extract All…** and choose a permanent folder, e.g. `C:\Tools\computer-use\`.
    From a terminal: `tar -xf computer-use-rust-<version>-windows-x64.zip -C C:\Tools\computer-use`
-4. The folder now holds `desktop-control.exe`, `INSTALL.txt`, `config.example.json`, this README and the license.
+4. The folder now holds `desktop-control.exe`, `INSTALL.txt`, `config.example.json`, this README, the license, and `docs` and `host` for the optional live assistant.
 
 Then **connect it** to your AI client (next section), using the full path, e.g. `C:\Tools\computer-use\desktop-control.exe`.
 
@@ -321,11 +342,11 @@ An empty `allowed` list means any app except the built-in blocked ones.
 
 **Does it work only with Claude?** No. It's a standard MCP server: any MCP client can use it.
 
-**Does anything leave my PC?** Only what your connected AI client receives (screenshots and text, like any other tool result). No telemetry, no accounts.
+**Does anything leave my PC?** No sound ever does. Only what your connected AI client receives (screenshots and text, like any other tool result). No telemetry, no accounts.
 
 **Why Rust?** One small file, instant start-up, low memory, no garbage-collection pauses, and memory safety, which matters for software that controls your mouse and keyboard.
 
-**Can I keep using my PC while it works?** It's best to let it work, since there's one mouse and one keyboard. For classic Win32 apps, opt-in **background input** works without touching your cursor.
+**Can I keep using my PC while it works?** It's best to let it work, since there's one mouse and one keyboard. The live assistant leaves your mouse alone wherever an app allows it. For classic Win32 apps, opt-in **background input** works without touching your cursor.
 
 **What can't it do?** The UAC secure desktop is off-limits by Windows design. DRM-protected video renders black in screenshots. Games with anti-cheat may ignore simulated input, and Computer Use (Rust) won't try to get around them.
 
@@ -337,7 +358,8 @@ An empty `allowed` list means any app except the built-in blocked ones.
 
 - [ ] Rename to `computer-use.exe`, signed releases
 - [ ] Optional admin helper (UAC-approved, per task)
-- [ ] One-AI-at-a-time lock when several AI apps share one PC
+- [x] One AI at a time when several sessions share one PC (with the live assistant switched on)
+- [ ] Live assistant: more languages, hands-free listening, other AI clients
 - [ ] Demo videos and a one-line installer
 - [ ] More script-mode helpers and ready-made recipes
 

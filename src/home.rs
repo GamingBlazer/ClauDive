@@ -29,8 +29,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::win;
 
+/// The windows of the AI app one client belongs to. The plain stdio server has one client, itself (id 0); the shared
+/// engine has one entry per connected session.
 #[derive(Default)]
-struct State {
+struct Hosts {
+    client: u64,
+    /// the process the search starts from (this server, or the client's adapter)
+    from: u32,
+    /// every ancestor process
+    chain: Vec<u32>,
     /// processes whose windows are the AI app's (the parent chain; a terminal shared by several
     /// windows is left out when its exact window is known)
     pids: Vec<(u32, Option<u64>)>,
@@ -42,23 +49,28 @@ struct State {
     /// homeApp from config.json, lower-case exe name with ".exe"
     home_app: Option<String>,
     source: &'static str,
+    resolved_at: Option<Instant>,
+}
+
+struct State {
+    /// all of these windows are protected, whichever client is working
+    hosts: Vec<Hosts>,
+    /// the client whose window the user is taken back to
+    current: u64,
+    /// the live assistant works: no window is guessed (the user may well be in the app it should help with)
+    no_guess: bool,
     /// layer 3: the foreground window when the task started (a guess: returned to, not hidden)
     fallback: Option<isize>,
-    resolved_at: Option<Instant>,
     exe_cache: Vec<(u32, String)>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State {
-    pids: Vec::new(),
-    live: Vec::new(),
-    live_at: None,
-    exact: Vec::new(),
-    home_app: None,
-    source: "",
-    fallback: None,
-    resolved_at: None,
-    exe_cache: Vec::new(),
-});
+static STATE: Mutex<State> = Mutex::new(State { hosts: Vec::new(), current: 0, no_guess: false, fallback: None, exe_cache: Vec::new() });
+
+impl State {
+    fn cur(&self) -> Option<&Hosts> {
+        self.hosts.iter().find(|h| h.client == self.current)
+    }
+}
 
 fn lock() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap()
@@ -176,9 +188,9 @@ pub fn console_owner_main(pids: &str) {
     println!("none");
 }
 
-/// Work out the home window from scratch (at start-up, and again when it has gone).
-pub fn resolve() {
-    let chain = win::ancestor_chain();
+/// Work out one client's home window from scratch (when it appears, and again when the window has gone).
+fn find(client: u64, from: u32) -> Hosts {
+    let chain = win::ancestor_chain_of(from);
     // debug builds only: pretend no AI app could be found (tests of the fallback and of the warning)
     #[cfg(debug_assertions)]
     let chain = if std::env::var_os("DC_TEST_NO_HOST").is_some() { Vec::new() } else { chain };
@@ -191,12 +203,9 @@ pub fn resolve() {
     if layer1.is_none() || l1_windows.len() > 1 || home_app.is_some() {
         exact = console_window_by_attach(&chain).or_else(|| console_window_by_owner(&chain));
     }
-    let mut st = lock();
-    st.home_app = home_app.clone();
-    st.exact.clear();
+    let mut st = Hosts { client, from, home_app: home_app.clone(), source: "none", ..Default::default() };
+    st.chain = chain.iter().map(|(p, _)| *p).collect();
     st.pids = chain.iter().map(|(p, _)| (*p, win::process_start(*p))).collect();
-    st.live_at = None;
-    st.source = "none";
     if let Some(h) = exact {
         let root = win::root_owner(h);
         st.exact.push(root.0 as isize);
@@ -219,7 +228,6 @@ pub fn resolve() {
         st.exact = keep;
         st.source = "config.json homeApp";
     }
-    st.exe_cache.clear();
     st.resolved_at = Some(Instant::now());
     eprintln!(
         "home window: source {}, pids {:?}, exact {:?}, homeApp {:?}",
@@ -228,16 +236,49 @@ pub fn resolve() {
         st.exact,
         st.home_app
     );
+    st
 }
 
+fn put(h: Hosts) {
+    let mut st = lock();
+    st.exe_cache.clear();
+    st.hosts.retain(|x| x.client != h.client);
+    st.hosts.push(h);
+}
+
+/// The plain stdio server: its own parents are the AI app.
 pub fn init() {
-    resolve();
+    put(find(0, std::process::id()));
+}
+
+/// The shared engine: a session has connected through the process `pid`. Its windows are protected from now on.
+pub fn add_client(client: u64, pid: u32) {
+    put(find(client, pid));
+}
+
+pub fn remove_client(client: u64) {
+    lock().hosts.retain(|h| h.client != client);
+}
+
+/// The desktop goes to another owner: whose window the user is taken back to. For the live assistant that is the session
+/// that handed the task over.
+pub fn use_client(client: u64, live: bool) {
+    let mut st = lock();
+    st.fallback = None;
+    st.no_guess = live;
+    st.current = client;
+}
+
+/// The client that runs under the process `pid` (a Claude Code process), nearest first.
+pub fn client_of_process(pid: u32) -> Option<u64> {
+    let st = lock();
+    st.hosts.iter().filter_map(|h| h.chain.iter().position(|p| *p == pid).map(|i| (i, h.client))).min().map(|(_, c)| c)
 }
 
 /// The chain pids that still belong to the same processes as when the chain was resolved (an exited
 /// process, or a pid reused by a younger one, no longer makes its windows the AI app's). Re-checked at
 /// most every 2 s.
-fn live_pids(st: &mut State) -> &[u32] {
+fn live_pids(st: &mut Hosts) -> &[u32] {
     if st.live_at.map(|t| t.elapsed() > Duration::from_secs(2)).unwrap_or(true) {
         st.live = st.pids
             .iter()
@@ -259,12 +300,17 @@ fn live_pids(st: &mut State) -> &[u32] {
 pub fn unresolved() -> bool {
     let st = lock();
     // layers 0 to 2 found nothing: the ancestors are known but none of them has a window of its own
-    st.exact.is_empty() && st.home_app.is_none() && (st.source == "none" || st.source.is_empty())
+    st.cur().is_none_or(|h| h.exact.is_empty() && h.home_app.is_none() && (h.source == "none" || h.source.is_empty()))
+}
+
+/// No window of this session could be identified, so none can be kept safe from the live assistant.
+pub fn unknown(client: u64) -> bool {
+    lock().hosts.iter().find(|h| h.client == client).is_none_or(|h| h.exact.is_empty() && h.home_app.is_none() && (h.source == "none" || h.source.is_empty()))
 }
 
 /// The warning that goes into the first result of a task when no AI app window was identified.
 pub fn unresolved_warning() -> Option<String> {
-    if !unresolved() {
+    if !unresolved() || lock().no_guess {
         return None;
     }
     let fb = fallback();
@@ -301,10 +347,10 @@ pub fn is_host(hwnd: HWND) -> bool {
     let mut st = lock();
     // the layer-3 guess counts too: when the AI app could not be identified, the window in front when the task
     // started is protected as if it were the AI app (failing open would let the agent type into the user chat)
-    if st.exact.contains(&root) || st.fallback == Some(root) || live_pids(&mut st).contains(&pid) {
+    if st.fallback == Some(root) || st.hosts.iter_mut().any(|h| h.exact.contains(&root) || live_pids(h).contains(&pid)) {
         return true;
     }
-    match st.home_app.clone() {
+    match st.hosts.iter().find_map(|h| h.home_app.clone()).or_else(|| if st.hosts.is_empty() { configured_app() } else { None }) {
         Some(app) => exe_of_cached(&mut st, pid) == app,
         None => false,
     }
@@ -314,25 +360,53 @@ pub fn is_host(hwnd: HWND) -> bool {
 /// a host process, else None. `fg` (the foreground window at the task start) wins when it is a host window.
 pub fn resolved_window(fg: Option<HWND>) -> Option<HWND> {
     if let Some(f) = fg {
-        if !f.0.is_null() && is_host(f) && win::is_window(f) {
+        if !f.0.is_null() && is_current_host(f) && win::is_window(f) {
             return Some(win::root_owner(f));
         }
     }
-    let alive = |st: &State| st.exact.iter().copied().map(win::hwnd_from).find(|h| win::is_window(*h));
+    let alive = |st: &State| st.cur().and_then(|c| c.exact.iter().copied().map(win::hwnd_from).find(|h| win::is_window(*h)));
     if let Some(h) = alive(&lock()) {
         return Some(h);
     }
-    let found = win::windows_z().into_iter().find(|&h| is_candidate(h) && is_host(h));
+    let found = win::windows_z().into_iter().find(|&h| is_candidate(h) && is_current_host(h));
     if found.is_some() {
         return found;
     }
     // everything known has gone (terminal closed and reopened?): look again, at most every 10 s
-    let stale = lock().resolved_at.map(|t| t.elapsed() > Duration::from_secs(10)).unwrap_or(true);
-    if stale {
-        resolve();
-        return alive(&lock());
+    let stale = lock().cur().filter(|c| c.resolved_at.map(|t| t.elapsed() > Duration::from_secs(10)).unwrap_or(true)).map(|c| (c.client, c.from));
+    if let Some((client, from)) = stale {
+        let found = find(client, from);
+        let mut st = lock();
+        // the client may have gone meanwhile
+        if let Some(h) = st.hosts.iter_mut().find(|h| h.client == client) {
+            *h = found;
+        }
+        return alive(&st);
     }
     None
+}
+
+/// Like `is_host`, but only the client the user is taken back to.
+fn is_current_host(hwnd: HWND) -> bool {
+    let current = lock().current;
+    is_host_of(hwnd, current)
+}
+
+fn is_host_of(hwnd: HWND, client: u64) -> bool {
+    let root = win::root_owner(hwnd).0 as isize;
+    let pid = win::pid_of(hwnd);
+    let mut st = lock();
+    if st.fallback == Some(root) {
+        return true;
+    }
+    let Some(h) = st.hosts.iter_mut().find(|h| h.client == client) else { return false };
+    if h.exact.contains(&root) || live_pids(h).contains(&pid) {
+        return true;
+    }
+    match h.home_app.clone() {
+        Some(app) => exe_of_cached(&mut st, pid) == app,
+        None => false,
+    }
 }
 
 /// Publish the AI app's windows (root windows: the exact ones, the layer-3 fallback, and the visible windows of the host
@@ -340,9 +414,11 @@ pub fn resolved_window(fg: Option<HWND>) -> Option<HWND> {
 /// in front is the AI app's without taking a lock. Called outside the hooks (task start, the overlay's 100 ms poll).
 pub fn refresh_host_cache() {
     let mut list: Vec<isize> = Vec::new();
+    // after a stop only the window of the session that was stopped says "go on"
+    let only = crate::broker::stopped_for().filter(|c| lock().hosts.iter().any(|h| h.client == *c));
     {
         let st = lock();
-        list.extend(st.exact.iter().copied());
+        list.extend(st.hosts.iter().filter(|h| only.is_none_or(|c| c == h.client)).flat_map(|h| h.exact.iter().copied()));
         if let Some(f) = st.fallback {
             list.push(f);
         }
@@ -351,14 +427,17 @@ pub fn refresh_host_cache() {
         if list.len() >= 12 {
             break;
         }
-        if win::pid_of(h) != std::process::id() && is_candidate(h) && is_host(h) {
+        if win::pid_of(h) != std::process::id() && is_candidate(h) && only.map_or_else(|| is_host(h), |c| is_host_of(h, c)) {
             list.push(win::root_owner(h).0 as isize);
         }
     }
     list.sort_unstable();
     list.dedup();
     // nothing known at all: no AI app identified and no fallback window (the only case where the hooks fail open)
-    let nothing_known = unresolved() && lock().fallback.is_none();
+    let nothing_known = unresolved() && {
+        let st = lock();
+        st.fallback.is_none() && !st.no_guess
+    };
     crate::hooks::set_host_windows(&list, nothing_known);
 }
 
@@ -374,7 +453,7 @@ pub fn fallback() -> Option<HWND> {
 
 /// Usable as the layer 3 guess: an ordinary app window that is not ours.
 pub fn plausible_fallback(h: HWND) -> bool {
-    !h.0.is_null() && win::pid_of(h) != std::process::id() && is_candidate(h)
+    !lock().no_guess && !h.0.is_null() && win::pid_of(h) != std::process::id() && is_candidate(h)
 }
 
 /// "Windows Terminal", "VS Code", ... for a window, from its app; "your app" when unknown.
@@ -415,7 +494,7 @@ pub fn label(h: HWND) -> String {
 pub fn describe() -> String {
     let (source, fb) = {
         let st = lock();
-        (st.source, st.fallback)
+        (st.cur().map(|h| h.source).unwrap_or("none"), st.fallback)
     };
     match resolved_window(None) {
         Some(h) => format!("home window: {:?} ({}, found via {source})", win::shown_title(h).chars().take(60).collect::<String>(), label(h)),

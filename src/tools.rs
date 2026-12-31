@@ -660,7 +660,7 @@ fn run_actions(a: Value) -> Result<Vec<Content>, String> {
         for (n, step) in steps.iter().enumerate() {
             let n = n + 1;
             if crate::mcp::cancelled() {
-                log.push(format!("{n}. CANCELLED by the client; remaining steps skipped"));
+                log.push(format!("{n}. CANCELLED by the client or paused by the user; remaining steps skipped"));
                 break;
             }
             let kind = s(step, "action").unwrap_or("");
@@ -676,7 +676,7 @@ fn run_actions(a: Value) -> Result<Vec<Content>, String> {
                     crate::mcp::progress(n as f64, total as f64, &format!("step {n}/{total}: {kind}"));
                 }
                 Err(e) if e == guards::CANCELLED => {
-                    log.push(format!("{n}. CANCELLED by the client; remaining steps skipped"));
+                    log.push(format!("{n}. CANCELLED by the client or paused by the user; remaining steps skipped"));
                     break;
                 }
                 Err(e) if e.starts_with("Computer Use was stopped") || e.contains("screen corner to stop") => {
@@ -691,6 +691,9 @@ fn run_actions(a: Value) -> Result<Vec<Content>, String> {
             }
         }
         log.push(format!("total {:.1}s", started.elapsed().as_secs_f64()));
+        if crate::mcp::cancelled() || hooks::STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(vec![Content::text(log.join("\n"))]); // the user or the client is waiting for the end, not for a look
+        }
         ob.finish(log.join("\n"))
     })
 }

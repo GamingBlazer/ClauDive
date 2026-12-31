@@ -10,12 +10,12 @@ use windows::Win32::Foundation::HWND;
 use crate::sync::Mutex;
 use crate::{hooks, input, win};
 
-pub const STOP_MESSAGE: &str = "Computer Use was stopped by the user with the physical Escape key. Stop your work now: call \
+pub const STOP_MESSAGE: &str = "Computer Use was stopped by the user (Escape, the Stop button or a spoken stop). Stop your work now: call \
     finish, tell the user why you stopped, and wait for the user. Do not call any screen tool again until the user tells you to \
     continue";
 
 /// The client cancelled the request being worked on (notifications/cancelled); no response is sent for it.
-pub const CANCELLED: &str = "cancelled by the client";
+pub const CANCELLED: &str = "cancelled by the client or paused by the user";
 
 pub static LOCKED: &[&str] = &["lockapp.exe", "logonui.exe", "winlogon.exe"];
 pub static FORBIDDEN: &[&str] = &[

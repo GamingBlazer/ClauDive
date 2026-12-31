@@ -8,6 +8,7 @@ Rules every test follows (a stray real-keyboard alt+F4 once closed the user's ow
     input: tests that call finish use their own fake host window or a client that lives in a test window.
 """
 import ctypes
+import os
 import time
 from ctypes import wintypes
 
@@ -94,11 +95,24 @@ def press(server, keys, hwnd=None, exe=None, **kw):
     return server.call("press_keys", args)
 
 
+def notepad_would_restore():
+    """Windows 11 Notepad keeps the tabs of the last session and reopens them with its first window."""
+    d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", "Microsoft.WindowsNotepad_8wekyb3d8bbwe", "LocalState", "TabState")
+    try:
+        return any(n.endswith(".bin") and n.count(".") == 1 for n in os.listdir(d))
+    except OSError:
+        return False
+
+
 class NotepadScope:
     """Notepad windows that exist before the test starts are the user's and are never touched."""
 
     def __init__(self):
         self.before = set(windows_of_exe("notepad.exe"))
+        if not self.before and notepad_would_restore():
+            # a "new" window would then hold the user's own tabs, and the tests type into it and empty it
+            raise Abort("NOT RUN: Notepad would reopen the user's own tabs in the test's window. Close those tabs, or switch off "
+                        "'Continue previous session' in Notepad's settings, then run this again.")
 
     def mine(self):
         return [h for h in windows_of_exe("notepad.exe") if h not in self.before]
