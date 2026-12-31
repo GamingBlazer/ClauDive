@@ -47,6 +47,16 @@ Rust, the tests and the release packer too.
 - Nothing speaks, listens or uses the microphone without consent. API keys never go into files, logs or this repository.
 - Tests touch only windows they open themselves. Those that use Notepad refuse to run while it would restore the user's own tabs.
 
+## In progress: ClauDive without Claude Code (paused 2026-12-31)
+`claudive.exe app` (`src/app.rs`): tray icon, Ctrl+Alt+D, a small box for the task, its result and its questions. It works from the build folder;
+suites `boxguard` and `box` (real assistant, debug build) pass. Next:
+1. An independent security review of commits f60f899 and 791e810 (it was started and stopped unfinished), then its fixes.
+2. Look at the box in the states Working, Done and Stopped (seen so far: empty, question), at 125 % and 150 % scale, and use Ctrl+Alt+D, the tray
+   menu and "Start with Windows" once by hand: none of these has been tried.
+3. Build the release, run the desktop suites, describe the box in LIVE.md and README.
+4. Install: `"live": {"enabled": true}` in config.json, so that the box and Claude Code share one engine; a Start menu entry. Then a few of the
+   user's real tasks, typed only. Voice comes later (review findings 9 and 10 first).
+
 ## Open points
 
 0. Look at the merged pointer on a real monitor (it was built while the monitor was off): click with coordinates, drag, scroll. Kill the server
