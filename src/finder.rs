@@ -285,7 +285,6 @@ pub fn click_element(target: &str, button: &str, double: bool) -> Result<String,
         ));
     }
     if let Some(e) = l.control.as_ref().filter(|_| button == "left" && !double && actions::semantic_clicks()) {
-        overlay::pointer_target(uia::outline(e));
         let kind = PointerKind::of_control(&l.kind);
         overlay::pointer(l.sx, l.sy, kind, PointerState::Preview);
         // the same checks as for a real click: what covers the control, whose window it is, the user's stop and takeover

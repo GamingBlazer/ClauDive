@@ -756,7 +756,6 @@ pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, S
                     size: num("size", d.size),
                     opacity: num("opacity", d.opacity),
                     label: flag("label", d.label),
-                    highlight: flag("highlight", d.highlight),
                 });
             }
             Ok(json!({}))

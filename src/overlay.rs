@@ -1,4 +1,4 @@
-//! On-screen indicator: one compact panel (panel.rs), the AI pointer, its target highlight and a
+//! On-screen indicator: one compact panel (panel.rs), the AI pointer and a
 //! click ripple (pointer.rs). Every piece is a small per-pixel-alpha layered window, drawn with
 //! Direct2D + DirectWrite and shown only while it has something to say; there is no full-screen
 //! layer. Fully transparent pixels do not take clicks. The system cursors are never replaced. While the
@@ -74,7 +74,6 @@ pub enum Msg {
     Pointer((i32, i32), Option<PointerKind>, PointerState, bool),
     /// news about the stop the pointer is at
     PointerNews(PointerState),
-    PointerTarget(Option<Rect>),
     PointerHide,
     PointerStyle(PointerStyle),
     /// overlay-demo only: open or close the panel without a click
@@ -287,9 +286,8 @@ pub fn pointer_at_focus(kind: PointerKind) {
     let started = std::thread::Builder::new().name("pointer focus".into()).spawn(move || {
         let place = std::panic::catch_unwind(crate::uia::focus_place).unwrap_or(None);
         LOOKING.store(false, Ordering::Release);
-        if let Some((at, field)) = place {
+        if let Some(at) = place {
             if POINTED.load(Ordering::Relaxed) == mine {
-                send(Msg::PointerTarget(field));
                 send(Msg::Pointer(at, Some(kind), PointerState::Preview, false));
             }
         }
@@ -301,10 +299,6 @@ pub fn pointer_at_focus(kind: PointerKind) {
 /// What became of the action the pointer is showing.
 pub fn pointer_news(state: PointerState) {
     send(Msg::PointerNews(state));
-}
-/// The outline (physical pixels) that goes with the next `pointer` call, or none.
-pub fn pointer_target(rect: Option<Rect>) {
-    send(Msg::PointerTarget(rect));
 }
 pub fn pointer_hide() {
     send(Msg::PointerHide);
@@ -924,7 +918,6 @@ fn run(rx: Receiver<Msg>) -> windows::core::Result<()> {
                     screen.pointers.point(&gfx, at, kind, state, ride);
                 }
                 Msg::PointerNews(state) => screen.pointers.state(&gfx, state),
-                Msg::PointerTarget(r) => screen.pointers.target(r),
                 Msg::PointerHide => screen.pointers.hide(),
                 Msg::PointerStyle(s) => screen.pointers.set_style(&gfx, s),
                 Msg::Expand(on) => screen.panel.set_expanded(on),
@@ -1048,7 +1041,6 @@ pub fn demo() {
     show();
     place(m);
     step("status", 900);
-    pointer_target(Some(Rect { left: x - 90, top: y - 30, width: 180, height: 60 }));
     pointer(x, y, PointerKind::Button, PointerState::Preview);
     step("preview", 700);
     pointer(x, y, PointerKind::Button, PointerState::Dispatched);
@@ -1116,7 +1108,6 @@ fn demo_tour(tour: &str, m: Rect) {
         };
         let (x, y) = (left + width / 2, top + height / 2);
         *FRAMES.lock().unwrap() = (0, 0.0, 0.0);
-        pointer_target(Some(Rect { left, top, width, height }));
         pointer(x, y, kind, PointerState::Preview);
         println!("stop {}", f[0]);
         let _ = std::io::Write::flush(&mut std::io::stdout());

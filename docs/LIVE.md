@@ -78,7 +78,7 @@ After a task the panel stays `followUpSeconds` for another sentence, then disapp
 | `narration.verbosity`, `voice`, `rate`, `volume` | `normal`, system voice, 1, 100 | `quiet` speaks only results and questions |
 | `profile` | `auto` | `lite`: no pointer animation, shorter warm time. Chosen by itself below 9 GB of memory or with up to 4 cores |
 | `followUpSeconds`, `answerSeconds`, `keepWarmMinutes`, `idleSeconds` | 20, 45, 10, 600 | |
-| `pointer.mode`, `color`, `size`, `opacity`, `label`, `highlight` | animated, …, 44, 1 | Look of the AI pointer |
+| `pointer.mode`, `color`, `size`, `opacity`, `label` | animated, …, 44, 1 | Look of the AI pointer |
 
 Not adjustable yet: microphone and speaker device (Windows' defaults are used), sound thresholds, panel position, wake word,
 speaker verification.

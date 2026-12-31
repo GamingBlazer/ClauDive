@@ -38,7 +38,7 @@ pub fn defaults() -> &'static Value {
             "profile": "auto",
             // experimental: listen during the whole task without the key (echo cancellation is not proven yet)
             "handsFree": false,
-            "pointer": {"mode": "animated", "color": "", "size": 44, "opacity": 1, "label": true, "highlight": true},
+            "pointer": {"mode": "animated", "color": "", "size": 44, "opacity": 1, "label": true},
         })
     })
 }

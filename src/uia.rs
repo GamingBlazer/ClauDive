@@ -808,20 +808,17 @@ fn guard_element(e: &Elem) -> Result<(), String> {
 
 /// The AI pointer at a control that was used without the mouse.
 fn show(e: &Elem, kind: PointerKind, state: PointerState) {
-    crate::overlay::pointer_target(outline(&e.control));
     crate::overlay::pointer(e.cx, e.cy, kind, state);
 }
 
-/// Where the typing goes: the text caret when Windows knows it, otherwise a point in the focused field, and the field's
-/// outline when it is a single control and not half the window. None: not known, or a window that is not to be looked at.
-pub fn focus_place() -> Option<((i32, i32), Option<win::Rect>)> {
+/// Where the typing goes: the text caret when Windows knows it, otherwise a point in the focused field.
+/// None: not known, or a window that is not to be looked at.
+pub fn focus_place() -> Option<(i32, i32)> {
     let f = focused()?;
     let r = outline(&f)?;
-    let field = (r.height <= 160).then_some(r);
     let inside = |(x, y): (i32, i32)| x >= r.left - 2 && y >= r.top - 2 && x <= r.left + r.width + 2 && y <= r.top + r.height + 2;
     let caret = win::caret().filter(|&p| inside(p));
-    let at = caret.unwrap_or_else(|| (r.left + (r.width / 2).min(140), r.top + if r.height <= 160 { r.height / 2 } else { 40 }));
-    Some((at, field))
+    Some(caret.unwrap_or_else(|| (r.left + (r.width / 2).min(140), r.top + if r.height <= 160 { r.height / 2 } else { 40 })))
 }
 
 pub fn set_value(target: &str, value: &str) -> Result<String, String> {
@@ -959,7 +956,7 @@ pub fn element_action(target: &str, action: &str) -> Result<String, String> {
 }
 
 /// A control's outline on the screen.
-pub fn outline(e: &IUIAutomationElement) -> Option<win::Rect> {
+fn outline(e: &IUIAutomationElement) -> Option<win::Rect> {
     let r = unsafe { e.CurrentBoundingRectangle() }.ok()?;
     (r.right > r.left && r.bottom > r.top).then_some(win::Rect { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
 }

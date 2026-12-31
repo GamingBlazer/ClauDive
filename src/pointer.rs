@@ -1,5 +1,5 @@
-//! The AI pointer (a swept arrowhead of its own, never the Windows cursor), the outline of its target
-//! and the click ripple: three small click-through windows, hidden whenever they have nothing to show.
+//! The AI pointer (a swept arrowhead of its own, never the Windows cursor) and the
+//! click ripple: two small click-through windows, hidden whenever they have nothing to show.
 //! The arrowhead keeps its shape; a badge at its heel says what it is about to use (a button, a text
 //! field, a list ...) and in the end what became of it. All coordinates are physical screen pixels.
 //! It never holds the work up: actions run on their own thread and the pointer catches up.
@@ -14,7 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::overlay::{color, millis, passive_class, scale_at, slow, smooth, travel, Font, Gfx, Painter, Surface, DONE_COLOR, STOP_COLOR};
-use crate::win::Rect;
 
 /// Where the pointer is in an action.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,15 +103,13 @@ pub struct PointerStyle {
     pub opacity: f32,
     /// a small "Claude" tag next to the pointer
     pub label: bool,
-    /// outline the target given to pointer_target
-    pub highlight: bool,
 }
 
 pub(crate) const DEFAULT_SIZE: f32 = 44.0;
 
 impl Default for PointerStyle {
     fn default() -> Self {
-        PointerStyle { mode: "animated".into(), color: String::new(), size: DEFAULT_SIZE, opacity: 1.0, label: false, highlight: true }
+        PointerStyle { mode: "animated".into(), color: String::new(), size: DEFAULT_SIZE, opacity: 1.0, label: false }
     }
 }
 
@@ -128,7 +125,6 @@ const BADGE_MS: f32 = 280.0;
 const TINT_MS: f32 = 240.0;
 const APPEAR_MS: f32 = 240.0;
 const LEAVE_MS: f32 = 260.0;
-const OUTLINE_MS: f32 = 240.0;
 const CATCH_UP_MS: f32 = 280.0;
 /// Following the real mouse ends by itself after this, whatever happens to the action.
 const RIDE_MAX: Duration = Duration::from_secs(3);
@@ -140,7 +136,6 @@ const TRAIL_MAX: f32 = 80.0;
 const LABEL: Font = Font(11.0, true);
 const LABEL_W: f32 = 46.0;
 const LABEL_H: f32 = 17.0;
-const HIGHLIGHT_PAD: f32 = 5.0;
 const INK: &str = "#171923";
 
 /// The drawing is laid out in a 32 x 32 box; this point of it is the exact target.
@@ -203,12 +198,6 @@ fn half_box(size: f32, label: bool) -> f32 {
 /// The window's top left (physical) that puts its hotspot on the target.
 fn origin_for(target: (i32, i32), hot: (f32, f32), scale: f32) -> (i32, i32) {
     (target.0 - (hot.0 * scale).round() as i32, target.1 - (hot.1 * scale).round() as i32)
-}
-
-/// The outline window for a target rectangle: padded, never empty.
-fn highlight_box(r: Rect, scale: f32) -> Rect {
-    let pad = (HIGHLIGHT_PAD * scale).round() as i32;
-    Rect { left: r.left - pad, top: r.top - pad, width: r.width.clamp(1, 16384) + 2 * pad, height: r.height.clamp(1, 16384) + 2 * pad }
 }
 
 /// Flight time in ms for a distance in DIPs; shorter when more stops are waiting.
@@ -274,7 +263,6 @@ struct Stop {
     at: (i32, i32),
     kind: PointerKind,
     state: PointerState,
-    outline: Option<Rect>,
     /// a press happens there: shown on arrival
     press: bool,
     /// the real mouse is on its way there: stay on it instead of flying alone
@@ -314,10 +302,6 @@ struct Shown {
 
 pub(crate) struct Pointers {
     pointer: Surface,
-    highlight: Surface,
-    /// the outline before this one, fading away
-    faded: Surface,
-    outlined: Option<(Rect, String, f32)>,
     ripple: Surface,
     badge: Badge,
     /// the arrowhead's colour: from, to, since
@@ -327,7 +311,6 @@ pub(crate) struct Pointers {
     accent: String,
     shown: Option<Shown>,
     waiting: VecDeque<Stop>,
-    next_outline: Option<Option<Rect>>,
     trail: VecDeque<((i32, i32), Instant)>,
     last_update: Instant,
     /// the last time the AI took the lead (hooks clock): a mouse movement of the user after it brings their arrow back
@@ -339,9 +322,6 @@ pub(crate) struct Pointers {
 impl Pointers {
     pub(crate) fn new(accent: &str) -> windows::core::Result<Pointers> {
         Ok(Pointers {
-            faded: Surface::new(passive_class(), true)?,
-            highlight: Surface::new(passive_class(), true)?,
-            outlined: None,
             badge: Badge { was: Sign::None, now: Sign::None, since: Instant::now() },
             tint: (color(accent, 1.0), color(accent, 1.0), Instant::now()),
             born: Instant::now(),
@@ -351,7 +331,6 @@ impl Pointers {
             accent: accent.to_string(),
             shown: None,
             waiting: VecDeque::new(),
-            next_outline: None,
             trail: VecDeque::new(),
             last_update: Instant::now(),
             lead_us: 0,
@@ -375,7 +354,6 @@ impl Pointers {
             return;
         }
         self.draw_pointer(gfx);
-        self.draw_highlight(gfx);
     }
 
     /// The next stop, or news about the one it is at or on its way to. `kind` None keeps the kind.
@@ -387,7 +365,6 @@ impl Pointers {
         if kind.is_some() {
             self.lead_us = crate::hooks::now_us(); // a new action; news about the last one takes no lead
         }
-        let outline = self.next_outline.take();
         let current = self.waiting.back_mut().or(self.shown.as_mut().map(|s| &mut s.stop));
         if let Some(s) = current.filter(|s| s.at == at) {
             s.state = state;
@@ -398,12 +375,9 @@ impl Pointers {
             if let Some(k) = kind {
                 s.kind = k;
             }
-            if let Some(o) = outline {
-                s.outline = o;
-            }
             self.dirty = true;
         } else {
-            let stop = Stop { at, kind: kind.unwrap_or(PointerKind::Auto), state, outline: outline.flatten(), press: false, ride, landed: false };
+            let stop = Stop { at, kind: kind.unwrap_or(PointerKind::Auto), state, press: false, ride, landed: false };
             if ride {
                 self.waiting.clear(); // the real mouse is moving now
             } else if self.waiting.len() >= MAX_WAITING {
@@ -425,15 +399,9 @@ impl Pointers {
         }
     }
 
-    /// The outline that belongs to the next stop.
-    pub(crate) fn target(&mut self, r: Option<Rect>) {
-        self.next_outline = Some(r);
-    }
-
     pub(crate) fn hide(&mut self) {
         self.shown = None;
         self.waiting.clear();
-        self.next_outline = None;
         self.trail.clear();
         self.rippling = None;
         self.leave();
@@ -446,8 +414,7 @@ impl Pointers {
 
     fn leave(&mut self) {
         let ms = self.ms(LEAVE_MS);
-        self.outlined = None;
-        for s in [&mut self.pointer, &mut self.highlight, &mut self.faded, &mut self.ripple] {
+        for s in [&mut self.pointer, &mut self.ripple] {
             s.fade_to(0.0, ms);
         }
     }
@@ -466,7 +433,7 @@ impl Pointers {
     }
 
     pub(crate) fn animating(&self) -> bool {
-        let fading = [&self.pointer, &self.highlight, &self.faded, &self.ripple].iter().any(|s| s.fading());
+        let fading = [&self.pointer, &self.ripple].iter().any(|s| s.fading());
         fading
             || self.rippling.is_some()
             || millis(self.badge.since) < BADGE_MS + 20.0
@@ -539,7 +506,7 @@ impl Pointers {
     }
 
     pub(crate) fn tick(&mut self, gfx: &Gfx) {
-        for s in [&mut self.pointer, &mut self.highlight, &mut self.faded, &mut self.ripple] {
+        for s in [&mut self.pointer, &mut self.ripple] {
             s.step();
         }
         let dwell = self.ms(DWELL_MS);
@@ -547,10 +514,8 @@ impl Pointers {
             None => true,
             Some(s) => s.started.is_none() && !s.stop.press && millis(s.arrived) >= dwell && s.pressed.is_none_or(|p| millis(p) >= dwell),
         };
-        let mut outline_changed = false;
         if free && !self.waiting.is_empty() {
             self.next();
-            outline_changed = true;
         }
         let mut frame = false;
         if let Some(s) = &mut self.shown {
@@ -560,7 +525,6 @@ impl Pointers {
                 if over || self.style.mode != "animated" && (!s.stop.ride || s.stop.landed) {
                     s.started = None;
                     s.arrived = Instant::now();
-                    outline_changed = true; // the outline shows the result from here on, too
                     self.trail.clear();
                 }
             }
@@ -610,12 +574,8 @@ impl Pointers {
             frame |= millis(self.badge.since) < BADGE_MS + 40.0 || millis(self.tint.2) < TINT_MS + 40.0 || millis(self.born) < APPEAR_MS + 40.0;
         }
         if frame || self.dirty {
-            outline_changed |= self.dirty;
             self.dirty = false;
             self.draw_pointer(gfx);
-        }
-        if outline_changed {
-            self.draw_highlight(gfx);
         }
         self.draw_ripple(gfx);
         if self.shown.is_some() && self.waiting.is_empty() && self.last_update.elapsed() >= LINGER * slow() {
@@ -701,47 +661,8 @@ impl Pointers {
         }
     }
 
-    fn draw_highlight(&mut self, gfx: &Gfx) {
-        let stop = self.shown.as_ref().map(|s| (s.stop.outline, s.stop.state, s.started.is_some()));
-        let Some((Some(r), state, flying)) = stop.filter(|_| self.style.highlight && self.style.mode != "hidden") else {
-            self.outlined = None;
-            let ms = self.ms(OUTLINE_MS);
-            self.highlight.fade_to(0.0, ms);
-            return;
-        };
-        let scale = scale_at(r.left + r.width / 2, r.top + r.height / 2);
-        let b = highlight_box(r, scale);
-        let (w, h) = (b.width as f32 / scale, b.height as f32 / scale);
-        let base = valid_color(&self.style.color, &self.accent).to_string();
-        let (c, a) = match state {
-            _ if flying => (base.as_str(), 0.95),
-            PointerState::Done => (DONE_COLOR, 0.95),
-            PointerState::Failed => (STOP_COLOR, 0.95),
-            PointerState::Dispatched => (base.as_str(), 0.6),
-            PointerState::Preview => (base.as_str(), 0.95),
-        };
-        let wanted = Some((r, c.to_string(), a));
-        if self.outlined == wanted {
-            return;
-        }
-        self.outlined = wanted;
-        // the old outline fades away while the new one (another place or another colour) fades in
-        let ms = self.ms(OUTLINE_MS);
-        std::mem::swap(&mut self.highlight, &mut self.faded);
-        self.faded.fade_to(0.0, ms);
-        self.highlight.hide();
-        self.highlight.fade_in(ms);
-        let drawn = self.highlight.draw(gfx, (b.left, b.top), w, h, scale, self.style.opacity, |p| {
-            p.stroke_round(2.0, 2.0, w - 4.0, h - 4.0, 5.0, 3.25, color(INK, 0.30 * a));
-            p.stroke_round(2.0, 2.0, w - 4.0, h - 4.0, 5.0, 1.75, color(c, a));
-        });
-        if let Err(e) = drawn {
-            eprintln!("overlay: highlight: {e}");
-        }
-    }
-
     pub(crate) fn report(&self, phase: &str) {
-        for (name, s) in [("highlight", &self.highlight), ("ripple", &self.ripple), ("pointer", &self.pointer)] {
+        for (name, s) in [("ripple", &self.ripple), ("pointer", &self.pointer)] {
             s.report(name, phase);
         }
     }
@@ -1041,11 +962,5 @@ mod tests {
         assert!(!covers((500, 500), (440, 500), 44.0));
         assert!(!covers((500, 500), (500, 580), 44.0));
         assert!(!covers((500, 500), (1200, 90), 44.0));
-    }
-
-    #[test]
-    fn highlight_is_padded_by_dpi() {
-        let r = highlight_box(Rect { left: -200, top: 50, width: 100, height: 0 }, 1.5);
-        assert_eq!(r, Rect { left: -208, top: 42, width: 116, height: 17 });
     }
 }

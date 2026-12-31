@@ -42,7 +42,6 @@ pub fn semantic_clicks() -> bool {
 
 /// A press with the real mouse, with the AI pointer showing what is meant and what became of it.
 fn press(sx: i32, sy: i32, button: &str, clicks: u32, kind: PointerKind) -> Result<(), String> {
-    overlay::pointer_target(None);
     overlay::pointer_ride(sx, sy, kind);
     input::glide(sx, sy, None);
     overlay::ripple(sx, sy);
@@ -89,7 +88,6 @@ pub fn drag(x: f64, y: f64, to_x: f64, to_y: f64, monitor: Option<usize>, to_mon
     }
     guards::guard_point(sx, sy)?;
     guards::guard_point(ex, ey)?;
-    overlay::pointer_target(None);
     overlay::pointer_ride(sx, sy, PointerKind::Drag);
     input::glide(sx, sy, None);
     if let Err(e) = guards::recheck(Some((sx, sy))) {
@@ -137,7 +135,6 @@ pub fn scroll(x: f64, y: f64, amount: i32, horizontal: i32, monitor: Option<usiz
         guards::assert_over_view(sx, sy, x, y)?;
     }
     guards::guard_point(sx, sy)?;
-    overlay::pointer_target(None);
     overlay::pointer_ride(sx, sy, scroll_kind(amount, horizontal));
     input::glide(sx, sy, None);
     if let Err(e) = guards::recheck(Some((sx, sy))) {
