@@ -69,7 +69,7 @@ single step**. Computer Use (Rust) is built the other way round:
 
 | | |
 |---|---|
-| ⚡ **Native speed** | One ~7 MB Rust binary that talks to Windows directly: UI Automation, Windows.Graphics.Capture, SendInput. No Python, Node, .NET or PowerShell starting up on every call. A window screenshot takes **~50 ms**. |
+| ⚡ **Native speed** | One ~8 MB Rust binary that talks to Windows directly: UI Automation, Windows.Graphics.Capture, SendInput. No Python, Node, .NET or PowerShell starting up on every call. A window screenshot takes **~50 ms**. |
 | 🧠 **Text-first, token-light** | After each action the AI gets a short **text summary of what changed** instead of a 1,400-token image. Screenshots come only when layout matters, and identical ones are never sent twice. |
 | 🌍 **Works in any app** | The accessibility tree for standard apps, **on-screen text recognition (OCR)** for canvas apps, games, Qt/Java apps and remote desktops, and pixels as the last resort. One `find` **tries each method in turn**. |
 | 🚀 **Many steps, one turn** | `run_actions` batches steps, and **`run_script`** runs loops, conditions and waits locally, so a 30-step chore costs **one** AI turn instead of thirty. |

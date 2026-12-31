@@ -10,7 +10,7 @@ A native Rust MCP server that lets an AI client see and drive the Windows deskto
 - **Live assistant (optional, experimental):** see [LIVE.md](LIVE.md).
 - **Safety guards:** physical Esc stops the agent, user input is detected, the AI app's own window and password managers and the lock screen are never driven.
 
-One file (about 7 MB), no runtime needed, 22 tools.
+One file (about 8 MB), no runtime needed, 22 tools.
 
 ## Install
 
