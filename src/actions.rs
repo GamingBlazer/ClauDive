@@ -453,6 +453,11 @@ pub fn open_app(name: &str) -> Result<String, String> {
     }
     match hwnd {
         Some(h) => {
+            // a Store app's frame shows a moment before the app is inside it, and until then nobody can tell whose window it is
+            while win::app_exe(h) == win::FRAME_HOST && Instant::now() < deadline {
+                guards::check_failsafe()?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
             // whatever opened is held to the same policy as any window: not a security app, not outside apps.allowed
             if let Err(e) = guards::guard_target(h) {
                 return Err(format!("{how}; but the window that opened is not one to work in: {e}"));

@@ -66,6 +66,8 @@ Rust, the tests and the release packer too.
 10. v0.3.x servers count as busy for the shared engine as long as they run, because they never hide their overlay window: with `live.enabled`,
     close or update every old session first.
 11. The Rust live host (`src/live`, new in v0.5.0) passed the live suites, but has had no independent security review.
+12. A Store app that started slowly was refused by `open_app` ("the app inside it can't be identified"). Fixed: it now waits up to 8 s for the app
+    to show itself. `security storeopen` proves it with a Calculator that is frozen while it starts.
 
 ## Releasing
 

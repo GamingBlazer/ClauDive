@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{w, PCWSTR};
@@ -85,6 +87,7 @@ pub fn security(pick: &Pick) {
         ("ids", ids, "H1: element ids are tied to the window they were listed in"),
         ("forbidden", forbidden, "H2: reading a forbidden app is refused"),
         ("store", store, "H3: Store apps are judged by their real program"),
+        ("storeopen", store_open, "open_app waits until the app is inside a Store app's frame before judging it"),
         ("open", open, "H6: open_app refuses what is not an app (nothing dangerous is ever started)"),
         ("typing", typing, "H7, M5: typing checks before every line, says how far it got, never retypes, gives the clipboard back"),
         ("allowed", allowed, "M2: apps.allowed counts for the window under a click and for focus_window"),
@@ -255,6 +258,47 @@ fn store(lab: &Lab) {
         let r = s.call("list_apps", json!({}));
         check(!r.has("Windows Security"), "list_apps hides its title", &r.text);
         close_builtin(w);
+    }
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: HANDLE) -> i32;
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
+
+/// Imitates a slow start: the next process called `exe` is frozen for a second as soon as it appears. True if that happened.
+fn freeze_next(exe: &'static str) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        let Some(p) = wait_for(8.0, || processes().into_iter().find(|p| p.2 == exe)) else { return false };
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_SUSPEND_RESUME, false, p.0) else { return false };
+            let frozen = NtSuspendProcess(h) >= 0;
+            sleep(1.0);
+            NtResumeProcess(h);
+            let _ = CloseHandle(h);
+            frozen
+        }
+    })
+}
+
+fn store_open(lab: &Lab) {
+    const CALC: &str = "calculatorapp.exe";
+    if processes().iter().any(|p| p.2 == CALC) {
+        return skip("a Calculator is running already, and only one started here may be frozen");
+    }
+    let mut s = lab.server(None);
+    for i in 1..=3 {
+        let before = titled_windows();
+        let frozen = freeze_next(CALC);
+        let r = s.call("open_app", json!({"name": "Calculator", "observe": "none"}));
+        check(frozen.join().unwrap(), "control: Calculator was held back while it started", "");
+        check(!r.err && r.has("is in front"), format!("open_app waits for it ({i} of 3)"), &r.text);
+        match wait_for(5.0, || titled_windows().into_iter().find(|w| !before.contains(w) && title_of(*w) == "Calculator")) {
+            Some(w) => close_builtin(w),
+            None => skip("Calculator did not open a new window"),
+        }
+        until(5.0, || !processes().iter().any(|p| p.2 == CALC));
     }
 }
 
