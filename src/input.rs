@@ -449,6 +449,12 @@ fn chord(mods: &[u16], rest: &[u16], check: &dyn Fn() -> Result<(), String>) -> 
     if is_chord {
         held.down(mods);
         std::thread::sleep(Duration::from_millis(10));
+        // another window can have come to the front in these milliseconds
+        if let Err(e) = check() {
+            // a key without a meaning in between: Alt or Win pressed and released alone would open a menu there
+            send(&[key_event(0xE8, 0, 0), key_event(0xE8, 0, KEYEVENTF_KEYUP.0)]);
+            return Err(e);
+        }
     }
     held.down(rest);
     // hold: long enough for a late reader, after confirming the target is not stuck in a long handler
@@ -594,6 +600,14 @@ pub struct Progress {
     pub notes: Vec<String>,
 }
 
+impl Progress {
+    /// `what` was sent in the very moment another window came to the front: it is not counted, and the user hears about it.
+    fn astray(&mut self, what: String, check: &dyn Fn() -> Result<(), String>) -> String {
+        self.notes.push(format!("{what} went out just as another window came to the front and is not counted: look for it in both windows"));
+        check().err().unwrap_or_else(|| "another window was in front for a moment".into())
+    }
+}
+
 /// Why pasting line by line stopped.
 pub enum Stop {
     /// the clipboard is held by another app
@@ -605,12 +619,15 @@ pub enum Stop {
 }
 
 /// Type lines (from line `from`) as Unicode key events; a line break goes before every line but the
-/// first. `check` runs before every line and every chunk of 100 characters.
-pub fn type_lines_keys(lines: &[&str], from: usize, check: &dyn Fn() -> Result<(), String>, prog: &mut Progress) -> Result<(), String> {
+/// first. `check` runs before every line and every chunk of 100 characters; `in_front` right after each of them.
+pub fn type_lines_keys(lines: &[&str], from: usize, check: &dyn Fn() -> Result<(), String>, in_front: &dyn Fn() -> bool, prog: &mut Progress) -> Result<(), String> {
     for n in from..lines.len() {
         check()?;
         if n > 0 {
             send(&[key_event(0x0D, 0, 0), key_event(0x0D, 0, KEYEVENTF_KEYUP.0)]);
+            if !in_front() {
+                return Err(prog.astray("a line break".into(), check));
+            }
             prog.chars += 1;
         }
         let chars: Vec<char> = lines[n].chars().collect();
@@ -625,6 +642,9 @@ pub fn type_lines_keys(lines: &[&str], from: usize, check: &dyn Fn() -> Result<(
                 }
             }
             send(&events);
+            if !in_front() {
+                return Err(prog.astray(format!("{} characters of line {}", chunk.len(), n + 1), check));
+            }
             prog.chars += chunk.len();
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -818,15 +838,17 @@ impl Drop for SavedClipboard {
 }
 
 /// Type lines (from line `from`) by pasting them one at a time (a line break goes before every line but
-/// the first). `before` reads the field before each paste and `settle(before)` waits until it shows the
-/// text. `check` runs before every line and again right before its keys. The clipboard is the user's
-/// again after every line.
-pub fn paste_lines(
+/// the first). `before` reads the field before each paste and `settle(before, line)` waits until it shows the
+/// line ("": any change). `check` runs before every line and again right before its keys. The clipboard is the user's
+/// again after every line. A line counts when the field shows it, or when `in_front` says that its window still was the one
+/// in front after the keys.
+pub fn paste_lines<T>(
     lines: &[&str],
     from: usize,
-    before: &dyn Fn() -> Option<String>,
-    settle: &dyn Fn(Option<String>, f64) -> bool,
+    before: &dyn Fn() -> Option<T>,
+    settle: &dyn Fn(&Option<T>, &str, f64) -> bool,
     check: &dyn Fn() -> Result<(), String>,
+    in_front: &dyn Fn() -> bool,
     prog: &mut Progress,
 ) -> Result<(), Stop> {
     if from >= lines.len() {
@@ -842,6 +864,7 @@ pub fn paste_lines(
     let items = clipboard_items();
     unsafe { let _ = CloseClipboard(); }
     let mut saved = SavedClipboard { items, ours: None, unconfirmed: false, idle_left: IDLE_BUDGET, aborted: false };
+    let mut shows = false; // the field has shown an earlier line of this text, so it can be believed when it shows nothing
     for n in from..lines.len() {
         check().map_err(Stop::Check)?;
         let line = lines[n];
@@ -865,10 +888,11 @@ pub fn paste_lines(
             // reading the field takes a few milliseconds, in which another window can come to the front
             check().map_err(Stop::Check)?;
             send(&[key_event(0x0D, 0, 0), key_event(0x0D, 0, KEYEVENTF_KEYUP.0)]);
-            prog.chars += 1;
-            if pre.is_some() {
-                settle(pre, 0.25);
+            let shown = pre.is_some() && settle(&pre, "", 0.25);
+            if !shown && !in_front() {
+                return Err(Stop::Check(prog.astray("a line break".into(), check)));
             }
+            prog.chars += 1;
         }
         if !line.is_empty() {
             let was = before();
@@ -885,7 +909,19 @@ pub fn paste_lines(
             // evidence. Without it (the field can't be read, or did not change in time) the target may still be busy and about
             // to read the clipboard: wait until it is idle (bounded) before anything else happens to the clipboard, and give it
             // back once, at the end.
-            if settle(was, 1.0) {
+            let mut seen = settle(&was, line, 1.0);
+            let mut waited = (!seen && shows && in_front()).then(|| saved.wait_idle());
+            if matches!(waited, Some(Idle::Idle)) && !settle(&was, "", 0.05) {
+                // the target has read all its keys and nothing came: another program held the clipboard in that moment. Once more
+                waited = None;
+                chord(&[0x11], &[0x56], check).map_err(Stop::Check)?;
+                seen = settle(&was, line, 1.0);
+                if !seen {
+                    prog.notes.push(format!("line {} did not show up in the field: check it", n + 1));
+                }
+            }
+            if seen {
+                shows = true;
                 saved.unconfirmed = false;
                 prog.chars += line.chars().count();
                 if let Some(note) = saved.restore() {
@@ -895,7 +931,12 @@ pub fn paste_lines(
                 }
             } else {
                 saved.unconfirmed = true;
-                let waited = saved.wait_idle();
+                if !in_front() {
+                    let why = prog.astray(format!("line {}", n + 1), check);
+                    prog.notes.extend(saved.restore());
+                    return Err(Stop::Check(why));
+                }
+                let waited = waited.unwrap_or_else(|| saved.wait_idle());
                 prog.chars += line.chars().count();
                 if let Idle::Aborted(why) = waited {
                     // the stop or the cancellation ends the wait (and the typing) at once: the clipboard goes back, the result says so

@@ -184,12 +184,13 @@ fn type_text_inner(text: &str) -> Result<String, String> {
         }
         Ok(())
     };
-    let before = || crate::uia::focused_text();
-    let settle = |was: Option<String>, secs: f64| -> bool {
+    let in_front = || win::foreground() == start;
+    let before = || crate::uia::focused_field();
+    let settle = |was: &Option<crate::uia::Field>, line: &str, secs: f64| -> bool {
         // Wait until the field shows a change when UI Automation can read it (true: it did; false: it did not in time);
         // a field that can't be read gets a short pause (false).
         match was {
-            Some(was) => crate::uia::wait_focused_text_change_from(&was, secs),
+            Some(was) => crate::uia::wait_field_change(was, line, secs, &in_front),
             None => {
                 std::thread::sleep(Duration::from_millis(100));
                 false
@@ -204,9 +205,9 @@ fn type_text_inner(text: &str) -> Result<String, String> {
         if private_field {
             how = " (as keystrokes: the field is a password field, so the clipboard was not used)".into();
         }
-        input::type_lines_keys(&lines, 0, &check, &mut prog)
+        input::type_lines_keys(&lines, 0, &check, &in_front, &mut prog)
     } else {
-        match input::paste_lines(&lines, 0, &before, &settle, &check, &mut prog) {
+        match input::paste_lines(&lines, 0, &before, &settle, &check, &in_front, &mut prog) {
             Ok(()) => Ok(()),
             Err(input::Stop::Check(e)) => Err(e),
             Err(stop) => {
@@ -216,7 +217,7 @@ fn type_text_inner(text: &str) -> Result<String, String> {
                 };
                 // continue after the lines already typed; nothing is typed twice
                 let from = prog.lines;
-                input::type_lines_keys(&lines, from, &check, &mut prog)
+                input::type_lines_keys(&lines, from, &check, &in_front, &mut prog)
             }
         }
     };

@@ -38,8 +38,7 @@ live host (--live-host) ──────────┤              └─ ho
 `enabled` alone shares one engine between all sessions; `assistant` lets that engine start the live assistant. Without it, or
 when no Claude Code is found, `live_task` answers at once that the ordinary desktop tools should be used.
 
-Claude Code is looked for in `CLAUDIVE_LIVE_CLAUDE` (the full path of a `claude.exe`), then in `%USERPROFILE%\.local\bin`, then on
-the `PATH`. Only a real `claude.exe` counts, not the `claude.cmd` of an npm installation: ending that would not end the session.
+Claude Code is looked for in `live.claude` of `config.json` (the full path of a `claude.exe`), then in `%USERPROFILE%\.local\bin`. Only a real `claude.exe` counts, not the `claude.cmd` of an npm installation: ending that would not end the session.
 
 Other keys of `live`: `semanticClicks` (default true: press buttons through UI Automation, without the mouse, where the
 control supports it), `allowTypedControl` (default false: lets `claudive.exe live say|pause|resume` speak for you. A program or an AI with a shell could then do so too, and so lift your stop: switch it on only if you accept that).

@@ -41,7 +41,7 @@ const SUITES: &[Suite] = &[
 
 /// These start real Claude sessions with the user's plan, so they only run when named.
 const WITH_CLAUDE: &[Suite] = &[
-    ("live", live::assistant, "the live assistant: task addition correction question stop pause followup redirect"),
+    ("live", live::assistant, "the live assistant: task addition correction question early stop unread pause followup redirect"),
     ("parent", live::parent, "an ordinary Claude Code session hands a task over"),
     ("measure", live::measure, "delays, memory and CPU of the live assistant"),
 ];

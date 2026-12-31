@@ -252,8 +252,13 @@ pub fn init() {
 }
 
 /// The shared engine: a session has connected through the process `pid`. Its windows are protected from now on.
-pub fn add_client(client: u64, pid: u32) {
-    put(find(client, pid));
+pub fn add_client(client: u64, pid: u32, app: bool) {
+    put(if app {
+        // the task box is itself the window the user talks to; whatever started it (the desktop, a terminal) is none of ours
+        Hosts { client, from: pid, pids: vec![(pid, win::process_start(pid))], source: "task box", resolved_at: Some(Instant::now()), ..Default::default() }
+    } else {
+        find(client, pid)
+    });
 }
 
 pub fn remove_client(client: u64) {
@@ -373,7 +378,7 @@ pub fn resolved_window(fg: Option<HWND>) -> Option<HWND> {
         return found;
     }
     // everything known has gone (terminal closed and reopened?): look again, at most every 10 s
-    let stale = lock().cur().filter(|c| c.resolved_at.map(|t| t.elapsed() > Duration::from_secs(10)).unwrap_or(true)).map(|c| (c.client, c.from));
+    let stale = lock().cur().filter(|c| c.source != "task box" && c.resolved_at.map(|t| t.elapsed() > Duration::from_secs(10)).unwrap_or(true)).map(|c| (c.client, c.from));
     if let Some((client, from)) = stale {
         let found = find(client, from);
         let mut st = lock();

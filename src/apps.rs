@@ -252,7 +252,8 @@ fn exe_policy(file: &str, title: &str, allowed: &[String]) -> Result<(), String>
 /// An id from the shell's app list that names a forbidden program (a Store app has no file name in its id).
 fn id_forbidden(id: &str) -> Option<&'static str> {
     let low = id.to_lowercase();
-    crate::guards::FORBIDDEN.iter().chain(crate::guards::LOCKED.iter()).find(|f| {
+    let shells: &[&str] = if crate::broker::for_live() { crate::guards::SHELLS } else { &[] };
+    crate::guards::FORBIDDEN.iter().chain(crate::guards::LOCKED.iter()).chain(shells).find(|f| {
         let stem = lower_stem(f);
         stem.len() >= 6 && low.contains(&stem)
     }).copied()
@@ -332,7 +333,7 @@ pub fn classify(name: &str, allowed: &[String]) -> Result<Launch, String> {
     }
     if let Some((display, id)) = find_app(name) {
         if let Some(f) = id_forbidden(&id).or_else(|| id_forbidden(&display)) {
-            return Err(format!("refusing to open {display:?}: it is {f}, a security or password-manager app"));
+            return Err(format!("refusing to open {display:?}: it is {f}, which is not for the assistant to use"));
         }
         if let Some(why) = refusal(&id.replace('!', "_")) {
             return Err(why);

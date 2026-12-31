@@ -594,6 +594,11 @@ pub fn window_at(x: i32, y: i32) -> HWND {
     unsafe { WindowFromPoint(POINT { x, y }) }
 }
 
+/// Does the window have a direct child of this class?
+pub fn has_child(hwnd: HWND, class: windows::core::PCWSTR) -> bool {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowExW(Some(hwnd), None, class, None) }.is_ok_and(|h| !h.0.is_null())
+}
+
 pub fn is_window(hwnd: HWND) -> bool {
     unsafe { IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool() }
 }

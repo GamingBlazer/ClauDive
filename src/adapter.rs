@@ -34,7 +34,9 @@ fn start_engine() -> io::Result<()> {
     for (k, _) in std::env::vars_os() {
         // nothing of the starting session leaks into the engine, which serves every session
         let n = k.to_string_lossy().to_uppercase();
-        if n.starts_with("CLAUDE") || n.starts_with("ANTHROPIC") {
+        // nor does it decide which claude.exe runs and with which settings (tests may)
+        let decides = matches!(n.as_str(), "CLAUDIVE_LIVE_CLAUDE" | "CLAUDIVE_LIVE_SETTINGS" | "CLAUDIVE_LIVE_LOG") && !crate::broker::typed_control();
+        if n.starts_with("CLAUDE") || n.starts_with("ANTHROPIC") || decides {
             c.env_remove(&k);
         }
     }

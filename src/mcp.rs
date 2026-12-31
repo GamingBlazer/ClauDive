@@ -461,7 +461,7 @@ const LIVE_TASK: &str = "live_task";
 
 /// The live assistant's own session never sees the tool: it cannot hand its work to itself.
 fn offers_live_task(client: &Client) -> bool {
-    client.role == Role::Mcp && broker::live_enabled()
+    client.role == Role::App || client.role == Role::Mcp && broker::offers_live_task()
 }
 
 fn tool_list(registry: &Registry, client: &Client) -> Vec<Value> {

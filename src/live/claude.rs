@@ -39,17 +39,17 @@ fn clean_env(env: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, 
     env.filter(|(k, _)| !NOT_OURS.is_match(&k.to_string_lossy())).collect()
 }
 
-/// The user's Claude Code: `CLAUDIVE_LIVE_CLAUDE`, its usual place, or the PATH. Only a real program counts: behind a
-/// `claude.cmd` the session itself would go on when we end it.
+/// The user's Claude Code: `live.claude` in config.json or its usual place (tests: `CLAUDIVE_LIVE_CLAUDE`), never the PATH, which the program that happened to start
+/// us decides. Only a real program counts: behind a `claude.cmd` the session itself would go on when we end it.
 pub fn find() -> Option<PathBuf> {
-    find_in(|k| std::env::var_os(k))
+    let named = crate::config().pointer("/live/claude").and_then(Value::as_str);
+    find_in(|k| named.filter(|_| k == "CLAUDIVE_LIVE_CLAUDE").map(OsString::from).or_else(|| std::env::var_os(k)))
 }
 
 fn find_in(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let given = env("CLAUDIVE_LIVE_CLAUDE").map(PathBuf::from);
     let usual = env("USERPROFILE").map(|h| Path::new(&h).join(r".local\bin\claude.exe"));
-    let path = env("PATH").unwrap_or_default();
-    given.into_iter().chain(usual).chain(std::env::split_paths(&path).map(|d| d.join("claude.exe"))).find(|p| p.is_absolute() && p.is_file())
+    given.into_iter().chain(usual).find(|p| p.is_absolute() && p.is_file())
 }
 
 fn arguments(settings: &Value, exe: &Path) -> Vec<String> {
@@ -229,7 +229,7 @@ impl Session {
     }
 
     pub fn interrupt(&self) {
-        let _ = self.to.send(format!("{}\n", json!({"type": "control_request", "request_id": "interrupt", "request": {"subtype": "interrupt"}})));
+        let _ = self.to.send(format!("{}\n", json!({"type": "control_request", "request_id": "interrupt", "request": {"subtype": "interrupt", "cancel_queued": true}})));
     }
 }
 
@@ -311,7 +311,6 @@ mod tests {
         let dir = me.parent().unwrap().to_path_buf();
         let with = |given: Option<PathBuf>| find_in(|k| match k {
             "CLAUDIVE_LIVE_CLAUDE" => given.clone().map(Into::into),
-            "PATH" => Some(OsString::from("relative;")),
             _ => None,
         });
         assert_eq!(with(Some(me.clone())), Some(me));

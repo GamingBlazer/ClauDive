@@ -23,6 +23,20 @@ pub static FORBIDDEN: &[&str] = &[
     "keepass.exe", "keepassxc.exe", "keeper.exe", "enpass.exe", "dashlane.exe", "lastpass.exe", "nordpass.exe", "roboform.exe",
 ];
 
+/// What the live assistant does not use unless `apps.allowed` names it: programs that run whatever is typed into them. It
+/// reads pages and documents of others while nobody checks its single steps.
+pub static SHELLS: &[&str] = &[
+    "cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "windowsterminal.exe", "wt.exe", "conhost.exe", "openconsole.exe", "wsl.exe",
+    "wslhost.exe", "bash.exe", "mintty.exe", "wscript.exe", "cscript.exe", "mshta.exe", "regedit.exe", "mmc.exe", "taskmgr.exe", "searchhost.exe",
+    "startmenuexperiencehost.exe",
+];
+
+/// Our own program file: its windows (the panel, the task box) are the user's side of the assistant, so no tool uses them.
+fn own_exe() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())).unwrap_or_default())
+}
+
 /// A program the lock screen or a security / password-manager app runs in: never read, never controlled.
 pub fn is_protected_exe(exe: &str) -> bool {
     LOCKED.contains(&exe) || FORBIDDEN.contains(&exe)
@@ -110,14 +124,33 @@ pub fn reset_baseline() {
     if user_touched() {
         TAKEOVER.store(true, Ordering::Relaxed);
     }
-    BASELINE_US.store(hooks::now_us(), Ordering::Relaxed);
+    BASELINE_US.fetch_max(hooks::now_us(), Ordering::Relaxed);
 }
 
-/// The agent has looked (screenshot, listing) or a new task began: what the user did before that is
-/// known to it, and a takeover ends.
+/// A new task began: what the user did before that is known, and a takeover ends.
 pub fn acknowledge() {
     TAKEOVER.store(false, Ordering::Relaxed);
-    BASELINE_US.store(hooks::now_us(), Ordering::Relaxed);
+    BASELINE_US.fetch_max(hooks::now_us(), Ordering::Relaxed);
+}
+
+/// The agent has looked (screenshot, listing): that ends a takeover too, but not for the live assistant, whose user is there
+/// and says themselves when it may go on.
+pub fn looked() {
+    if !crate::broker::for_live() {
+        acknowledge();
+    }
+}
+
+/// The user has just told the live assistant to go on. The hand is still on the mouse or the keyboard they did it with, so
+/// the next moment does not count as taking over.
+pub fn user_says_go() {
+    TAKEOVER.store(false, Ordering::Relaxed);
+    BASELINE_US.fetch_max(hooks::now_us() + 1_500_000, Ordering::Relaxed);
+}
+
+/// The user has used the mouse or the keyboard, and that has not been settled yet.
+pub fn taken_over() -> bool {
+    TAKEOVER.load(Ordering::Relaxed) || user_touched()
 }
 
 /// Remember the work window. The AI app's own window counts only when the AI chose it (focus_window, finish).
@@ -137,7 +170,7 @@ pub const TAKEOVER_MESSAGE: &str = "the user used the mouse or keyboard since yo
 /// Refuse while the user has the controls: from the first physical touch until a screenshot or listing
 /// taken after it (not just once).
 pub fn check_takeover() -> Result<(), String> {
-    if TAKEOVER.load(Ordering::Relaxed) || user_touched() {
+    if taken_over() {
         TAKEOVER.store(true, Ordering::Relaxed);
         return Err(TAKEOVER_MESSAGE.into());
     }
@@ -217,6 +250,12 @@ pub fn check_exe(exe: &str, title: &str, allowed: &[String]) -> Result<(), Strin
     if FORBIDDEN.contains(&exe) {
         return Err(format!("refusing to control {exe}: a security or password-manager app"));
     }
+    if exe == own_exe() {
+        return Err("this is ClauDive's own window, which only the user uses; if it covers something, ask them to move it".into());
+    }
+    if crate::broker::for_live() && SHELLS.contains(&exe) && !allowed.iter().any(|a| a == exe) {
+        return Err(format!("the live assistant does not use {exe}, because it runs whatever is typed into it; tell the user that this step is theirs"));
+    }
     if !allowed.is_empty() && !allowed.iter().any(|a| a == exe) {
         return Err(format!("{exe} ({title:?}) is not in config.json apps.allowed {allowed:?}; ask the user to allow it"));
     }
@@ -231,13 +270,16 @@ pub fn guard_target(hwnd: HWND) -> Result<(), String> {
     }
     let exe = win::app_exe(hwnd);
     let allowed = ALLOWED.lock().unwrap().clone();
+    if crate::broker::for_live() && exe == "explorer.exe" && win::class_name(hwnd) == "#32770" && win::has_child(hwnd, windows::core::w!("ComboBox")) {
+        return Err("the live assistant does not use the Run dialog; open the app with open_app".into());
+    }
     check_exe(&exe, &win::shown_title(hwnd), &allowed)
 }
 
 /// An element's own process (UI Automation reports it per element: a control can belong to another process than the
 /// window it sits in, as an embedded or hosted window does) must pass the same policy as its window.
 pub fn guard_element_process(pid: u32, root: HWND) -> Result<(), String> {
-    if pid == 0 || pid == std::process::id() || (!root.0.is_null() && pid == win::pid_of(root)) {
+    if pid == 0 || (!root.0.is_null() && pid == win::pid_of(root)) {
         return Ok(()); // the window itself was checked
     }
     let exe = win::exe_name(pid);
@@ -263,14 +305,14 @@ pub fn guard_launch() -> Result<(), String> {
 /// can land in a window other than the foreground one that guard_target checked.
 pub fn guard_point(sx: i32, sy: i32) -> Result<(), String> {
     let hit = win::root_window_at(sx, sy);
-    if hit.0.is_null() || win::pid_of(hit) == std::process::id() {
+    if hit.0.is_null() {
         return Ok(());
     }
     refuse_host(hit)?;
     guard_target(hit)?;
     // the deepest window may belong to another process than its root (embedded or hosted windows)
     let leaf = win::window_at(sx, sy);
-    if !leaf.0.is_null() && win::pid_of(leaf) != win::pid_of(hit) && win::pid_of(leaf) != std::process::id() {
+    if !leaf.0.is_null() && win::pid_of(leaf) != win::pid_of(hit) {
         let exe = win::exe_name(win::pid_of(leaf));
         if exe != win::FRAME_HOST {
             let allowed = ALLOWED.lock().unwrap().clone();

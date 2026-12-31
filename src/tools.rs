@@ -356,7 +356,7 @@ fn screenshot(a: Value) -> Result<Vec<Content>, String> {
         let shot = grab(monitor, window.as_deref(), false)?;
         // only a screenshot the agent asked for as its own tool call is a fresh look that ends a takeover (not a screenshot
         // inside run_script, nor the picture an action returns afterwards)
-        guards::acknowledge();
+        guards::looked();
         let mut out = vec![Content::text(format!("{}Active window: {}", monitor_note(true), win::active_title())), observe::image(shot, b_or(&a, "force", false))];
         if b_or(&a, "include_elements", false) {
             out.push(Content::text(crate::uia::list_elements(i_or(&a, "max_items", 300).max(1) as usize)?.text));
@@ -501,7 +501,7 @@ fn list_apps(a: Value) -> Result<Vec<Content>, String> {
 fn list_elements(a: Value) -> Result<Vec<Content>, String> {
     session::activity("reading the window", || {
         let l = crate::uia::list_elements(i_or(&a, "max_items", 300).max(1) as usize)?;
-        guards::acknowledge(); // a listing the agent asked for itself is a fresh look (one inside run_script is not)
+        guards::looked(); // a listing the agent asked for itself is a fresh look (one inside run_script is not)
         set_structured(l.data);
         Ok(vec![Content::text(l.text)])
     })

@@ -32,6 +32,8 @@ pub enum Role {
     Host,
     /// a command-line request (stop, status)
     Control,
+    /// the task box: the user hands over tasks there, without an AI app
+    App,
 }
 
 enum Sink {
@@ -85,6 +87,13 @@ impl Client {
                     }
                 }
             }
+        }
+    }
+
+    /// Ends the connection; its reader notices and cleans up.
+    fn abort(&self) {
+        if let Sink::Pipe { pipe, .. } = &self.sink {
+            pipe.abort();
         }
     }
 
@@ -149,6 +158,8 @@ static STOPPED_FOR: AtomicU64 = AtomicU64::new(0);
 static STOPPED_TURN_ENDED_MS: AtomicU64 = AtomicU64::new(0);
 /// The live task was cancelled or its session has gone: the executor may not act until there is new work from the user.
 static LIVE_BLOCKED: AtomicBool = AtomicBool::new(false);
+/// The live assistant has acted since the user last asked for something: from then on the user's mouse and keyboard pause it.
+static LIVE_ACTED: AtomicBool = AtomicBool::new(false);
 
 fn set_busy(on: bool) {
     LIVE_BUSY.store(on, Ordering::Relaxed);
@@ -174,11 +185,26 @@ pub fn live_enabled() -> bool {
 
 /// Development and tests only: the command line may speak for the user (`live say`, `live resume`) and start a host by hand.
 /// Off by default, because an agent with a shell could otherwise lift the user's own stop.
-fn typed_control() -> bool {
+pub fn typed_control() -> bool {
     setting("allowTypedControl").and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// The live assistant may be started by itself (`live.assistant`).
+fn assistant_on() -> bool {
+    setting("assistant").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Ordinary sessions are offered `live_task`: only when it can work.
+pub fn offers_live_task() -> bool {
+    live_enabled() && (assistant_on() || typed_control())
+}
+
 // ---------- what the session code asks ----------
+
+/// The desktop works for the live assistant.
+pub fn for_live() -> bool {
+    is_engine() && OWNER_IS_LIVE.load(Ordering::Relaxed)
+}
 
 /// How long a task may go without a call before it ends.
 pub fn idle_limit(normal: Duration) -> Duration {
@@ -285,7 +311,7 @@ pub fn admit(client: &Arc<Client>, tool: &str, params: &Value) -> Result<(), Str
     if !is_engine() || !needs_desktop(tool) {
         return Ok(());
     }
-    if client.role == Role::Control {
+    if matches!(client.role, Role::Control | Role::App) {
         return Err("this connection may not use the desktop".into());
     }
     if let Some(g) = params.pointer("/_meta/live~1generation").and_then(Value::as_u64) {
@@ -327,6 +353,14 @@ pub fn admit(client: &Arc<Client>, tool: &str, params: &Value) -> Result<(), Str
     }
     if changed {
         took(who == LIVE, client.id);
+    }
+    if who == LIVE && tool != "finish" {
+        if LIVE_ACTED.swap(true, Ordering::Relaxed) && crate::guards::taken_over() {
+            PAUSED.store(true, Ordering::Relaxed);
+            let n = crate::mcp::stop_all();
+            event("paused", json!({"source": "takeover", "cancelled": n}));
+            return Err("the user has used the mouse or the keyboard, so the work is paused and nothing was done. Wait: they will say when to go on".into());
+        }
     }
     Ok(())
 }
@@ -379,6 +413,13 @@ pub fn emergency_stop(source: &str) {
     }
     PAUSED.store(false, Ordering::Relaxed);
     let n = crate::mcp::stop_all();
+    // a task the assistant has not heard of yet: it must not begin with it after the stop
+    let waiting = with(|s| s.task.as_ref().filter(|t| !t.sent).map(|t| t.id.clone()));
+    if let Some(t) = waiting.and_then(|id| end_live_task(&id)) {
+        LIVE_BLOCKED.store(true, Ordering::Relaxed);
+        free_live();
+        task_reply(&t, "The user stopped the task before it began. Nothing was done. Do not go on until the user says so.", false);
+    }
     if n == 0 {
         // nothing is running that would notice: take the indicator down now
         if session::TASK.lock().unwrap().active {
@@ -421,6 +462,15 @@ pub fn start_task(client: &Arc<Client>, key: String, rpc_id: Value, modern: bool
     if crate::home::unknown(client.id) {
         return refuse("the window of this session could not be identified, so the live assistant could not keep off it; use the ordinary desktop tools, or ask the user to set homeApp in config.json");
     }
+    if client.role == Role::App {
+        // typed and sent by the user's own hand: that is the go-ahead itself
+        hooks::user_go_ahead();
+        PAUSED.store(false, Ordering::Relaxed);
+    } else if hooks::STOP.load(Ordering::Relaxed) && !hooks::try_clear_stop() {
+        return refuse(crate::guards::STOP_MESSAGE);
+    } else if PAUSED.load(Ordering::Relaxed) {
+        return refuse("the user has paused the live assistant, so the task was not started; they go on with the Resume button of its panel");
+    }
     let host_known = with(|s| s.clients.values().any(|c| c.role == Role::Host));
     let task = LiveTask {
         id: String::new(),
@@ -448,7 +498,8 @@ pub fn start_task(client: &Arc<Client>, key: String, rpc_id: Value, modern: bool
         s.task = Some(task);
         // from here on the desktop is the live assistant's: neither this session nor another gets in between
         s.owner = Some(LIVE.into());
-        LIVE_BLOCKED.store(false, Ordering::Relaxed);
+        LIVE_BLOCKED.store(true, Ordering::Relaxed); // until the host says that an earlier turn is over (live/ready)
+        LIVE_ACTED.store(false, Ordering::Relaxed);
         set_busy(true);
         Ok(())
     });
@@ -459,7 +510,7 @@ pub fn start_task(client: &Arc<Client>, key: String, rpc_id: Value, modern: bool
     took(true, client.id);
     if host_known {
         deliver_task();
-    } else if let Err(e) = start_host() {
+    } else if let Err(e) = start_host(client.role == Role::App) {
         let id = with(|s| s.task.as_ref().map(|t| t.id.clone())).unwrap_or_default();
         if let Some(t) = end_live_task(&id) {
             free_live();
@@ -499,22 +550,23 @@ pub fn cancel_task(key: &str) -> bool {
     let id = with(|s| s.task.as_ref().filter(|t| t.key == key).map(|t| t.id.clone()));
     let Some(id) = id else { return false };
     LIVE_BLOCKED.store(true, Ordering::Relaxed); // also for what the model sends before it hears of this
+    PAUSED.store(false, Ordering::Relaxed); // nothing is left that waits
     end_live_task(&id);
     crate::mcp::stop_all();
     event("task.cancel", json!({"task": id, "reason": "cancelled by the session that asked"}));
     true
 }
 
-/// Starts the live assistant (`--live-host`), when config.json asks for it with `live.assistant`.
-fn start_host() -> Result<(), String> {
+/// Starts the live assistant (`--live-host`), when config.json asks for it with `live.assistant` or the user does (`asked`).
+fn start_host(asked: bool) -> Result<(), String> {
     if with(|s| s.host_started.is_some_and(|t| t.elapsed() < Duration::from_secs(15))) {
         return Ok(()); // on its way
     }
-    if !setting("assistant").and_then(Value::as_bool).unwrap_or(false) {
+    if !asked && !assistant_on() {
         return Err("live.assistant is not switched on in config.json".into());
     }
     if crate::live::claude::find().is_none() {
-        return Err("Claude Code was not found; CLAUDIVE_LIVE_CLAUDE can name its claude.exe".into());
+        return Err("Claude Code was not found; live.claude in config.json can name its claude.exe".into());
     }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let (key, exec_key) = (crate::ipc::random_token(), crate::ipc::random_token());
@@ -571,6 +623,7 @@ fn serve_client(pipe: Arc<Pipe>, token: &str, tx: std::sync::mpsc::Sender<crate:
         Some("executor") => Role::Executor,
         Some("host") => Role::Host,
         Some("control") => Role::Control,
+        Some("app") => Role::App,
         _ => return refuse("unknown role"),
     };
     if role == Role::Host {
@@ -593,8 +646,8 @@ fn serve_client(pipe: Arc<Pipe>, token: &str, tx: std::sync::mpsc::Sender<crate:
         }
     }
     let client = Client::piped(role, pipe.clone());
-    if role == Role::Mcp {
-        crate::home::add_client(client.id, pid);
+    if matches!(role, Role::Mcp | Role::App) {
+        crate::home::add_client(client.id, pid, role == Role::App);
         MCP_CLIENTS.fetch_add(1, Ordering::Relaxed);
     }
     with(|s| {
@@ -613,10 +666,10 @@ fn serve_client(pipe: Arc<Pipe>, token: &str, tx: std::sync::mpsc::Sender<crate:
     let me = client.owner();
     let held = with(|s| {
         s.clients.remove(&client.id);
-        matches!(role, Role::Host | Role::Mcp) && s.owner.as_deref() == Some(me.as_str())
+        matches!(role, Role::Host | Role::Mcp | Role::App) && s.owner.as_deref() == Some(me.as_str())
     });
     match role {
-        Role::Mcp => {
+        Role::Mcp | Role::App => {
             MCP_CLIENTS.fetch_sub(1, Ordering::Relaxed);
             crate::home::remove_client(client.id);
             let mine = with(|s| s.task.as_ref().filter(|t| t.client.id == client.id).map(|t| t.key.clone()));
@@ -638,6 +691,8 @@ fn serve_client(pipe: Arc<Pipe>, token: &str, tx: std::sync::mpsc::Sender<crate:
             set_busy(false);
             PAUSED.store(false, Ordering::Relaxed);
             hooks::set_voice_key(0);
+            // its Claude session has lost the one it works for
+            with(|s| s.clients.values().filter(|c| c.role == Role::Executor).for_each(|c| c.abort()));
             crate::overlay::ui(UiState::default());
             let id = with(|s| s.task.as_ref().map(|t| t.id.clone()));
             if let Some(t) = id.and_then(|id| end_live_task(&id)) {
@@ -677,7 +732,7 @@ fn wait_until_free() {
 /// `live/...` requests, answered on the reader thread so that they work while a tool runs.
 pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, String> {
     let host = client.role == Role::Host;
-    let user = host || (client.role == Role::Control && typed_control());
+    let user = host || client.role == Role::App || (client.role == Role::Control && typed_control());
     let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match method {
         "live/status" => Ok(with(|s| {
@@ -715,6 +770,7 @@ pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, S
                 return Err("the user has stopped since then".into());
             }
             hooks::user_go_ahead();
+            crate::guards::user_says_go();
             if late() {
                 hooks::STOP.store(true, Ordering::SeqCst); // stopped in this very moment
                 return Err("the user has stopped since then".into());
@@ -724,6 +780,7 @@ pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, S
         }
         "live/say" if user => {
             let t: String = text("text").chars().take(2000).collect();
+            crate::guards::user_says_go();
             let host_there = with(|s| {
                 let there = s.clients.values().any(|c| c.role == Role::Host);
                 if !there && s.task.is_some() && s.early.len() < 10 {
@@ -799,6 +856,10 @@ pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, S
             }
             None => Ok(json!({"delivered": false})),
         },
+        "live/ready" if host => {
+            LIVE_BLOCKED.store(with(|s| s.task.is_none()), Ordering::Relaxed);
+            Ok(json!({}))
+        }
         // the conversation goes on after the task: keep (or drop) the desktop's long idle time
         "live/busy" if host => {
             let on = p.get("busy").and_then(Value::as_bool).unwrap_or(false);
@@ -813,6 +874,7 @@ pub fn control(client: &Arc<Client>, method: &str, p: &Value) -> Result<Value, S
             });
             if on {
                 LIVE_BLOCKED.store(false, Ordering::Relaxed); // the user has asked for something
+                LIVE_ACTED.store(false, Ordering::Relaxed);
             }
             if new {
                 took(true, 0);
@@ -871,7 +933,7 @@ fn housekeeping() {
         let active = session::TASK.lock().unwrap().active;
         let (quit, late) = with(|s| {
             // the live host and its session stay only for the sake of the others
-            if !s.clients.values().any(|c| matches!(c.role, Role::Mcp | Role::Control)) {
+            if !s.clients.values().any(|c| matches!(c.role, Role::Mcp | Role::Control | Role::App)) {
                 let since = *s.alone_since.get_or_insert_with(Instant::now);
                 (since.elapsed() > linger + if active { Duration::from_secs(30) } else { Duration::ZERO }, None)
             } else {

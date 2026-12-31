@@ -60,12 +60,11 @@ Rust, the tests and the release packer too.
 7. The security check "no window appeared or went away" failed once on v0.4.1 and passed in five repeats; the cause is not proven.
 8. The Rust suites `pointer`, `keys` and `notepad`, `ocr notepad` and `security open` have never been run: Notepad would have reopened the user's own tabs.
    Close all Notepad tabs and run them once. Their Python originals are in the git history (v0.4.2, `tests/`).
-9. Typing, when another window comes to the front in the very moment a line is pasted: that one line can land there, and the result still counts it as
-   complete (seen once in seven runs of `security typing`). The window is checked right before the keys, so the moment is short; at least the
-   result should look again after the paste and not claim the line (`paste_lines` in `src/input.rs`).
+9. Typing in lines: fixed. A line counts only when the field shows that line, or its window is still in front; what may have gone astray is said
+   in the result. A paste that did not arrive (another program held the clipboard) is done once more. Test: `security typing pastejump`.
 10. v0.3.x servers count as busy for the shared engine as long as they run, because they never hide their overlay window: with `live.enabled`,
     close or update every old session first.
-11. The Rust live host (`src/live`, new in v0.5.0) passed the live suites, but has had no independent security review.
+11. The Rust live host has had its security review: [SECURITY-REVIEW-0.5.0.md](SECURITY-REVIEW-0.5.0.md) lists what is fixed and what is open.
 12. A Store app that started slowly was refused by `open_app` ("the app inside it can't be identified"). Fixed: it now waits up to 8 s for the app
     to show itself. `security storeopen` proves it with a Calculator that is frozen while it starts.
 

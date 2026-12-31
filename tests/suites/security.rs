@@ -13,6 +13,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{w, PCWSTR};
@@ -90,6 +91,7 @@ pub fn security(pick: &Pick) {
         ("storeopen", store_open, "open_app waits until the app is inside a Store app's frame before judging it"),
         ("open", open, "H6: open_app refuses what is not an app (nothing dangerous is ever started)"),
         ("typing", typing, "H7, M5: typing checks before every line, says how far it got, never retypes, gives the clipboard back"),
+        ("pastejump", paste_jump, "another window comes to the front in the very moment of a paste"),
         ("allowed", allowed, "M2: apps.allowed counts for the window under a click and for focus_window"),
         ("negative", negative, "M4: negative waits do not panic"),
         ("turnended", turn_ended, "L1: `turn-ended` touches the file and exits at once"),
@@ -354,6 +356,61 @@ fn open(lab: &Lab) {
     }
 }
 
+fn complete_lines(r: &str) -> Option<usize> {
+    regex::Regex::new(r"stopped after \d+ of \d+ characters \((\d+) of \d+ lines complete\)").unwrap().captures(r).map(|c| c[1].parse().unwrap())
+}
+
+/// The first `n` lines are in the right window. The next one or its line break may have gone out in the moment of the change:
+/// then it is in one of the two windows, and a line that is somewhere is reported as not counted.
+fn honest(lines: &[String], n: usize, got: &str, other: &str, report: &str) -> bool {
+    let want = lines[..n].join("\r\n");
+    let Some(rest) = got.strip_prefix(&want) else { return false };
+    let next = lines[n].as_str();
+    let rest = rest.strip_prefix("\r\n").unwrap_or(rest);
+    match (rest, other.trim_matches(|c| c == '\r' || c == '\n')) {
+        ("", "") => other.is_empty() || report.contains("not counted"),
+        (a, "") if a == next => report.contains("not counted"),
+        ("", b) if b == next => report.contains("not counted"),
+        _ => false,
+    }
+}
+
+fn paste_jump(lab: &Lab) {
+    let t = lab.plain("DC Sec Jump", "");
+    let other = lab.other("DC Sec Jump Other", "");
+    let mut s = lab.server(None);
+    let mark = "USER-CLIPBOARD-MARK-2";
+    let lines: Vec<String> = (0..200).map(|i| format!("row {i:03} of the jump")).collect();
+    let ctrl = || unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
+    let (mut astray, mut wrong) = (0, Vec::new());
+    for round in 0..10 {
+        t.set_text("");
+        other.set_text("");
+        clip_put(mark, false);
+        if !t.front() {
+            check(false, "the typing window is in front", fg_title());
+            return;
+        }
+        let q = s.start_call("type_text", json!({"text": lines.join("\n"), "observe": "none"}), json!({}));
+        until(10.0, || t.text().lines().count() > 2 + round % 3);
+        let end = Instant::now() + std::time::Duration::from_secs(5);
+        while !ctrl() && Instant::now() < end {
+            std::hint::spin_loop();
+        }
+        activate(other.hwnd);
+        let r = q.reply(60.0);
+        sleep(0.4);
+        let (got, there) = (t.text(), other.text());
+        astray += !there.is_empty() as usize;
+        let ok = r.err && !ctrl() && clip_text() == mark && complete_lines(&r.text).is_some_and(|n| n < lines.len() && honest(&lines, n, &got, &there, &r.text));
+        if !ok {
+            wrong.push(format!("round {round}: in the other window {there:?}, the right one ends {:?}, said {}", tail(&got, 50), r.text));
+        }
+    }
+    check(wrong.is_empty(), "10 times: the report is true, Ctrl is up and the clipboard is back", wrong.join("\n"));
+    check(astray == 0, "the other window got nothing", format!("something in {astray} of 10 rounds"));
+}
+
 fn typing(lab: &Lab) {
     let t = lab.plain("DC Sec Typing", "");
     let other = lab.other("DC Sec Typing Other", "");
@@ -367,7 +424,9 @@ fn typing(lab: &Lab) {
     let write = |s: &mut Server, text: &str| s.call_for("type_text", json!({"text": text, "observe": "none"}), 180.0);
     let r = write(&mut s, &text);
     check(!r.err && r.has(&format!("typed {} characters", text.len())), "30 lines are typed", &r.text);
-    check(t.text() == lines.join("\r\n"), "...and arrived exactly", cut(&t.text(), 120));
+    let (got, want) = (t.text(), lines.join("\r\n"));
+    let same = got.bytes().zip(want.bytes()).take_while(|(a, b)| a == b).count();
+    check(got == want, "...and arrived exactly", format!("{} of {} bytes; from the first difference: {:?}", got.len(), want.len(), cut(&got[same..], 200)));
     check(clip_text() == mark, "the user's clipboard is back", clip_text());
 
     t.set_text("");
@@ -383,15 +442,14 @@ fn typing(lab: &Lab) {
     until(10.0, || t.text().lines().count() > 20);
     activate(other.hwnd);
     let r = q.reply(180.0);
-    let c = regex::Regex::new(r"stopped after (\d+) of (\d+) characters \((\d+) of (\d+) lines complete\)").unwrap().captures(&r.text).map(|c| c[3].parse::<usize>().unwrap());
+    let c = complete_lines(&r.text);
     check(r.err && r.has("window in front changed") && c.is_some(), "typing stops when the window in front changes, and says how far it got", &r.text);
     let n = c.unwrap_or(0);
     check(0 < n && n < 600, "it stopped part-way", format!("{n} lines"));
-    let (got, want) = (t.text(), big[..n].join("\r\n"));
-    check(got == want || got == want.clone() + "\r\n", "exactly the reported lines are there (a line break may follow, as the message says)", format!("{} characters for {n} lines", got.len()));
+    let got = t.text();
+    check(honest(&big, n, &got, &other.text(), &r.text), "exactly the reported lines are there, and what went astray is reported", format!("{} characters for {n} lines; {}", got.len(), r.text));
     sleep(1.5);
     check(t.text() == got, "nothing was typed afterwards", "");
-    check(other.text().is_empty(), "the other window got nothing", cut(&other.text(), 80));
     check(clip_text() == mark, "the clipboard is back after an interrupted paste", clip_text());
 
     check(pw.front(), "the password window is in front", fg_title());

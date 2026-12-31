@@ -118,7 +118,7 @@ pub fn broker(_: &Pick) {
     let st = run.live("status", None);
     let engine = run.engine();
     check(st["clients"].as_u64() >= Some(3) && engine != 0, "two clients share one engine", st.to_string());
-    check(names.iter().any(|n| n == "live_task") && names.len() == 23, "live_task is offered, the 22 tools are still there", names.len().to_string());
+    check(!names.iter().any(|n| n == "live_task") && names.len() == 22, "the 22 tools are there; live_task is not offered while the assistant is off", names.len().to_string());
     let mut times: Vec<f64> = (0..20)
         .map(|_| {
             let t = Instant::now();
@@ -191,8 +191,6 @@ pub fn broker(_: &Pick) {
     let env: Vec<(&str, &str)> = run.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let (_, out, err) = crate::kit::run(&run.exe, &["--bridge", "host"], &env, 30.0);
     check(!out.contains("live/hello") && err.contains("not the host"), "a host the engine did not start is refused", tail(&err, 150));
-    let r = b.call("live_task", json!({"objective": "x"}));
-    check(r.err && r.has("ordinary desktop tools"), "no live host: told at once to use the ordinary tools", &r.text);
 
     let mut session = 0;
     let _ = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
@@ -211,8 +209,13 @@ pub fn broker(_: &Pick) {
 
     section("live tasks, with a stand-in for the assistant");
     until(10.0, || engines().is_empty()); // to the next engine this one is a stranger
-    let run = Run::new(&tmp, "b", base(json!({"enabled": true, "allowTypedControl": true})));
+    let mut run = Run::new(&tmp, "b", base(json!({"enabled": true, "allowTypedControl": true})));
+    let touch = run.file("touch");
+    run.set("CLAUDIVE_TEST_TOUCH_FILE", &touch);
     let mut p = run.connected();
+    check(tools(&mut p).len() == 23, "live_task is offered besides the 22 tools", "");
+    let r = p.call("live_task", json!({"objective": "x"}));
+    check(r.err && r.has("ordinary desktop tools"), "no live host: told at once to use the ordinary tools", &r.text);
     let r = run.live("say", Some(json!({"text": "hello"})));
     check(r["message"].as_str().unwrap_or("").contains("no live task"), "words without a live task are not swallowed silently", r.to_string());
     let mut host = run.client(&["--bridge", "host"]);
@@ -231,16 +234,39 @@ pub fn broker(_: &Pick) {
     check(r.err && r.has("another task"), "a second live task is refused, not queued", &r.text);
     p2.close();
     check(ev["objective"] == "open the thing", "the host gets the task", ev.to_string());
+    let task = ev["task"].clone();
+    let r = ex.call("screenshot", small());
+    check(r.err && r.has("task is over"), "nothing of an earlier turn runs before the host is ready for the new task", &r.text);
+    host.request("live/ready", json!({}));
     let r = ex.call("screenshot", small());
     check(!r.err, "the live session may work", &r.text);
     let ev = event(&mut host, "action");
     check(ev["tool"] == "screenshot" && ev["owner"] == "live", "actions are reported to the host without contents", ev.to_string());
     let r = p.call("screenshot", json!({}));
     check(r.err && r.has("in use"), "the session that handed over may not work meanwhile", &r.text);
+    for (tool, args) in [("open_app", json!({"name": "cmd.exe"})), ("open_app", json!({"name": "regedit.exe"})), ("run_script", json!({"script": "open_app(\"mmc.exe\")"}))] {
+        let r = ex.call(tool, args.clone());
+        check(r.has("runs whatever is typed"), "the live session may not open a program that runs commands", format!("{args}: {}", r.text));
+    }
+    if debug_exe() == Some(exe()) {
+        std::fs::write(&touch, "").unwrap();
+        check(until(3.0, || !touch.exists()), "(the user moves the mouse)", "");
+        let r = ex.call("screenshot", small());
+        let ev = event(&mut host, "paused");
+        check(r.err && r.has("paused") && ev["source"] == "takeover", "that pauses the live session, looking included", format!("{} {ev}", r.text));
+        ex.call("finish", json!({}));
+        let r = ex.call("screenshot", small());
+        check(r.err && r.has("paused"), "and it can't lift the pause itself", &r.text);
+        host.request("live/resume", json!({}));
+        let r = ex.call("screenshot", small());
+        check(!r.err, "the user can", &r.text);
+    } else {
+        skip("the user's touch needs a debug build");
+    }
     run.live("say", Some(json!({"text": "also bold please"})));
     let ev = event(&mut host, "user.text");
     check(ev["text"] == "also bold please", "typed input reaches the host", ev.to_string());
-    host.request("live/task_progress", json!({"task": "t1", "message": "half way"}));
+    host.request("live/task_progress", json!({"task": task, "message": "half way"}));
     let n = p.note(5.0, |m| m["method"] == "notifications/progress" && m["params"]["message"] == "half way");
     check(n.is_some_and(|n| n["params"]["progressToken"] == "p1"), "progress reaches the parent", "");
 
@@ -266,15 +292,16 @@ pub fn broker(_: &Pick) {
     let r = ex.start_call("screenshot", small(), json!({"live/generation": g})).reply(20.0);
     check(!r.err, "new ones run", &r.text);
     ex.call("finish", json!({}));
-    host.request("live/task_result", json!({"task": "t1", "text": "done: 3 rows"}));
+    host.request("live/task_result", json!({"task": task, "text": "done: 3 rows"}));
     let r = q.reply(5.0);
     check(!r.err && r.text == "done: 3 rows", "the parent gets the result", &r.text);
 
     let q = p.start_call("live_task", json!({"objective": "second"}), json!({}));
-    event(&mut host, "task.start");
+    let task = event(&mut host, "task.start")["task"].clone();
+    host.request("live/ready", json!({}));
     p.cancel(q.id);
     let ev = event(&mut host, "task.cancel");
-    check(ev["task"] == "t2", "the parent's cancel reaches the host", ev.to_string());
+    check(ev["task"] == task, "the parent's cancel reaches the host", ev.to_string());
     let r = ex.call("screenshot", small());
     check(r.err && r.has("task is over"), "and what the live session still sends is refused", &r.text);
     host.request("live/busy", json!({"busy": true})); // the user goes on talking to it
@@ -438,7 +465,7 @@ impl Task {
 const ALL: [&str; 5] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
 
 pub fn assistant(pick: &Pick) {
-    for what in ["task", "addition", "correction", "question", "stop", "pause", "followup", "redirect"] {
+    for what in ["task", "addition", "correction", "question", "early", "stop", "unread", "pause", "followup", "redirect"] {
         if pick.wants(what) {
             section(what);
             scenario(what);
@@ -501,6 +528,24 @@ fn scenario(what: &str) {
             r.say("continue");
             check(until(50.0, || r.clicked("Echo")), "after the user's word it goes on", format!("{:?}", r.clicks(0.0)));
             check(r.clicks(0.0).iter().filter(|c| *c == "Alpha").count() == 1, "without repeating what was done", format!("{:?}", r.clicks(0.0)));
+        }
+        // a stop before the assistant has even started, and one while something the user said still waits in Claude
+        "early" => {
+            let q = r.start(&slow);
+            sleep(0.3);
+            r.say("stop");
+            r.wait(&q);
+            sleep(12.0);
+            check(r.clicks(0.0).is_empty(), "a task stopped before it began never begins", format!("{:?}", r.clicks(0.0)));
+        }
+        "unread" => {
+            let q = begin(&mut r);
+            r.say("and press Refresh at the very end");
+            let t = r.say("stop");
+            r.wait(&q);
+            sleep(8.0);
+            let late = r.clicks(t + 300.0);
+            check(late.is_empty(), "what was said before the stop is not done after it", format!("{late:?}"));
         }
         "pause" => {
             let q = begin(&mut r);

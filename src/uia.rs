@@ -843,21 +843,52 @@ pub fn set_value(target: &str, value: &str) -> Result<String, String> {
     Ok(format!("typed into {:?} (no ValuePattern); it now reads {:?}", e.name, now.chars().take(200).collect::<String>()))
 }
 
-/// Text of the focused field, when the app exposes it.
-pub fn focused_text() -> Option<String> {
-    let f = focused()?;
-    if let Some(p) = pattern::<IUIAutomationValuePattern>(&f, UIA_ValuePatternId) {
-        return Some(unsafe { s(p.CurrentValue()) });
+/// A field's text, when the app exposes it (None also when the field is gone).
+fn field_text(f: &IUIAutomationElement) -> Option<String> {
+    if let Some(p) = pattern::<IUIAutomationValuePattern>(f, UIA_ValuePatternId) {
+        return unsafe { p.CurrentValue() }.ok().map(|t| t.to_string());
     }
-    let tp = pattern::<IUIAutomationTextPattern>(&f, UIA_TextPatternId)?;
-    Some(unsafe { s(tp.DocumentRange().ok()?.GetText(200_000)) })
+    let tp = pattern::<IUIAutomationTextPattern>(f, UIA_TextPatternId)?;
+    unsafe { tp.DocumentRange().ok()?.GetText(200_000) }.ok().map(|t| t.to_string())
 }
 
-pub fn wait_focused_text_change_from(before: &str, timeout: f64) -> bool {
+/// Text of the focused field, when the app exposes it.
+pub fn focused_text() -> Option<String> {
+    field_text(&focused()?)
+}
+
+/// The field typing goes to, with its text at that moment.
+pub struct Field {
+    control: IUIAutomationElement,
+    text: String,
+}
+
+pub fn focused_field() -> Option<Field> {
+    let control = focused()?;
+    let text = field_text(&control)?;
+    Some(Field { control, text })
+}
+
+/// Waits until the text typed at `was` shows. While its window is in front the focused field counts (a line break can move
+/// on to the next field); once another window is there only `was` itself does, never what the other window shows.
+/// `line` is what was typed: until it is there once more than before, a change can be an earlier line break that shows late.
+/// A field that turns the text into something else is believed after 0.3 s, as long as its window is in front.
+pub fn wait_field_change(was: &Field, line: &str, timeout: f64, in_front: &dyn Fn() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    let had = if line.is_empty() { 0 } else { was.text.matches(line).count() };
+    let mut changed: Option<Instant> = None;
     while Instant::now() < deadline {
-        if focused_text().as_deref() != Some(before) {
-            return true;
+        let now = focused_text();
+        // the window is looked at after the reading, so that the text can't be another window's
+        let front = in_front();
+        let now = if front { now } else { field_text(&was.control) };
+        if let Some(t) = now.filter(|t| *t != was.text) {
+            if line.is_empty() || t.matches(line).count() > had {
+                return true;
+            }
+            if front && changed.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(300) {
+                return true;
+            }
         }
         std::thread::sleep(Duration::from_millis(30));
     }
